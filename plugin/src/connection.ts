@@ -8,7 +8,7 @@ import type { ServerMessage } from "./protocol/ServerMessage";
 import type { VersionEntry } from "./protocol/VersionEntry";
 import type { Cursor } from "./state";
 
-const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 3;
 const COMMIT_TIMEOUT_MS = 30_000;
 const PING_EVERY_MS = 20_000;
 const PONG_WITHIN_MS = 10_000;
@@ -97,6 +97,8 @@ export interface SocketHandlers {
     message(message: Exclude<ServerMessage, { type: "result" } | { type: "pong" }>): void;
     /** Close codes 4001 (unauthorized) and 4003 (revoked) stop reconnecting. */
     closed(code: number): void;
+    /** Recorded only with 'Detailed log' on. */
+    debug(message: string): void;
 }
 
 /** The WebSocket to the server: hello, commits, and reconnecting with back-off. */
@@ -133,6 +135,7 @@ export class Socket {
      */
     wake(): void {
         if (this.stopped || this.ws?.readyState === WebSocket.CONNECTING) return;
+        this.handlers.debug(this.connected ? "Back: checking the connection." : "Back: reconnecting.");
         if (this.connected && this.ws) this.ping(this.ws);
         else this.restart();
     }
@@ -152,6 +155,7 @@ export class Socket {
         return new Promise((resolve, reject) => {
             const timer = window.setTimeout(() => {
                 this.pending.delete(req);
+                this.handlers.debug(`No answer to a commit within ${COMMIT_TIMEOUT_MS / 1000} s: reconnecting.`);
                 reject(new Error("no answer to a commit"));
                 this.restart();
             }, COMMIT_TIMEOUT_MS);
@@ -164,6 +168,7 @@ export class Socket {
     }
 
     private open(): void {
+        this.handlers.debug("Connecting.");
         const ws = new WebSocket(`${this.account.serverUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/v1/ws`);
         this.ws = ws;
         ws.onopen = () => {
@@ -199,6 +204,7 @@ export class Socket {
             this.handlers.closed(event.code);
             // 4000: another protocol version; 4001: unauthorised; 4003: revoked.
             if (event.code === 4000 || event.code === 4001 || event.code === 4003) this.stopped = true;
+            this.handlers.debug(`Connection closed (code ${event.code})${this.stopped ? "." : `: trying again in ${this.retryMs / 1000} s.`}`);
             if (this.stopped) return;
             this.retryTimer = window.setTimeout(() => this.open(), this.retryMs);
             this.retryMs = Math.min(this.retryMs * 2, 30_000);
@@ -214,7 +220,10 @@ export class Socket {
     private ping(ws: WebSocket): void {
         window.clearTimeout(this.pongTimer);
         this.send(ws, { type: "ping" });
-        this.pongTimer = window.setTimeout(() => this.restart(), PONG_WITHIN_MS);
+        this.pongTimer = window.setTimeout(() => {
+            this.handlers.debug(`No answer to a ping within ${PONG_WITHIN_MS / 1000} s: reconnecting.`);
+            this.restart();
+        }, PONG_WITHIN_MS);
     }
 
     private drop(): void {

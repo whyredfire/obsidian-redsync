@@ -1,10 +1,11 @@
-import { apiVersion, Notice, Platform, Plugin, TFile } from "obsidian";
+import { apiVersion, FileSystemAdapter, Notice, Platform, Plugin, TFile } from "obsidian";
 import { type Codec, plainCodec } from "./codec";
-import { type Account, call } from "./connection";
+import { type Account, call, PROTOCOL_VERSION } from "./connection";
 import { encryptedCodec } from "./crypto";
 import { type Status, SyncEngine } from "./engine";
 import type { Joined } from "./protocol/Joined";
 import { HistoryModal } from "./history";
+import { plain, redactor } from "./log";
 import { RedSyncSettingTab } from "./settings";
 import { AddDeviceModal, parseSetupLink, SetupModal } from "./setup";
 import { LocalState } from "./state";
@@ -26,13 +27,22 @@ export interface DeviceSettings {
 }
 
 const SETTINGS_KEY = "red-sync-settings";
+const LOG_SEED_KEY = "red-sync-log-seed";
 const LOG_LINES = 500;
+/** The detailed log file is started afresh beyond this, keeping one older file. */
+const LOG_FILE_MAX = 4 << 20;
 
 export default class RedSyncPlugin extends Plugin {
     engine?: SyncEngine;
     status: Status = { state: "stopped", reason: "Not set up." };
     readonly logLines: string[] = [];
     private statusEl!: HTMLElement;
+    /** The recent log with paths marked, for the debug report. */
+    private markedLines: string[] = [];
+    /** Lines for the detailed log file, written every few seconds. */
+    private fileLines: string[] = [];
+    private fileTimer?: number;
+    private fileWrites: Promise<void> = Promise.resolve();
     private settingTab!: RedSyncSettingTab;
 
     async onload() {
@@ -88,6 +98,8 @@ export default class RedSyncPlugin extends Plugin {
             this.registerDomEvent(window, "online", () => this.engine?.wake());
             this.registerDomEvent(document, "visibilitychange", () => {
                 if (document.visibilityState === "visible") this.engine?.wake();
+                // Phones end a hidden app without unloading the plug-in.
+                else void this.flushLog();
             });
             void this.startSync();
         });
@@ -95,6 +107,7 @@ export default class RedSyncPlugin extends Plugin {
 
     onunload() {
         this.engine?.stop();
+        void this.flushLog();
     }
 
     /** A scanned QR code or opened setup link: joins the vault straight away. */
@@ -156,6 +169,8 @@ export default class RedSyncPlugin extends Plugin {
     async disconnect(revoke = true): Promise<void> {
         const settings = this.deviceSettings;
         const token = this.token();
+        // Written while the names and addresses to hide are still known.
+        await this.flushLog();
         this.engine?.stop();
         this.engine = undefined;
         if (!settings) return;
@@ -214,29 +229,100 @@ export default class RedSyncPlugin extends Plugin {
             },
         });
         this.engine.start();
+        if (settings.debug) this.log(this.about());
     }
 
     notice(message: string): void {
         this.log(message);
-        if (!this.deviceSettings?.silenced) new Notice(message);
+        if (!this.deviceSettings?.silenced) new Notice(plain(message));
     }
 
     log(message: string): void {
         const line = `${new Date().toISOString()} ${message}`;
-        this.logLines.push(line);
+        this.logLines.push(plain(line));
+        this.markedLines.push(line);
         if (this.logLines.length > LOG_LINES) this.logLines.shift();
-        // The console stays quiet unless 'Detailed log' is on.
-        if (this.deviceSettings?.debug) console.debug(`[Red Sync] ${message}`);
+        if (this.markedLines.length > LOG_LINES) this.markedLines.shift();
+        // The console stays quiet, and no file is written, unless 'Detailed log' is on.
+        if (!this.deviceSettings?.debug) return;
+        console.debug(`[Red Sync] ${plain(message)}`);
+        this.fileLines.push(line);
+        this.fileTimer ??= window.setTimeout(() => void this.flushLog(), 2000);
+    }
+
+    /** The detailed log file, in the configuration folder, which is not synchronised. */
+    get logFile(): string {
+        return `${this.app.vault.configDir}/red-sync-debug.log`;
+    }
+
+    /** Appends the lines logged since the last call to the log file. Failures are ignored: the log must never hold up sync. */
+    flushLog(): Promise<void> {
+        window.clearTimeout(this.fileTimer);
+        this.fileTimer = undefined;
+        if (this.fileLines.length === 0) return this.fileWrites;
+        const text = `${this.fileLines.splice(0).map(this.redactor()).join("\n")}\n`;
+        const adapter = this.app.vault.adapter;
+        const path = this.logFile;
+        this.fileWrites = this.fileWrites
+            .then(async () => {
+                const size = (await adapter.stat(path))?.size;
+                if (size === undefined) return adapter.write(path, text);
+                if (size < LOG_FILE_MAX) return adapter.append(path, text);
+                if (await adapter.exists(`${path}.old`)) await adapter.remove(`${path}.old`);
+                await adapter.rename(path, `${path}.old`);
+                await adapter.write(path, text);
+            })
+            .catch(() => undefined);
+        return this.fileWrites;
+    }
+
+    /** Everything in the log file, older lines first. */
+    async detailedLog(): Promise<string> {
+        await this.flushLog();
+        const adapter = this.app.vault.adapter;
+        const read = async (path: string) => ((await adapter.exists(path)) ? adapter.read(path) : "");
+        return (await read(`${this.logFile}.old`)) + (await read(this.logFile));
+    }
+
+    /** Takes file names, the server's address, and the vault's folder out of log lines that leave the device. */
+    private redactor(): (line: string) => string {
+        const settings = this.deviceSettings;
+        const paths = new Set(this.engine?.paths());
+        for (const file of this.app.vault.getAllLoadedFiles()) {
+            if (file.path !== "/") paths.add(file instanceof TFile ? file.path : `${file.path}/`);
+        }
+        const adapter = this.app.vault.adapter;
+        const hidden = [settings?.vaultId ?? "", adapter instanceof FileSystemAdapter ? adapter.getBasePath() : ""];
+        let seed = this.app.loadLocalStorage(LOG_SEED_KEY) as string | null;
+        if (!seed) {
+            seed = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+            this.app.saveLocalStorage(LOG_SEED_KEY, seed);
+        }
+        try {
+            if (settings) hidden.push(new URL(settings.serverUrl).host);
+        } catch {
+            hidden.push(settings?.serverUrl ?? "");
+        }
+        // A seed of this device's own, never logged or sent anywhere, so no log can confirm a guessed file name.
+        return redactor(paths, seed, hidden);
+    }
+
+    /** What is running where, without anything personal. */
+    about(): string {
+        const platform = Platform.isIosApp ? "iOS" : Platform.isAndroidApp ? "Android" : Platform.isMacOS ? "macOS" : Platform.isWin ? "Windows" : "Linux";
+        const vault = this.deviceSettings?.encrypted ? "encrypted vault" : "unencrypted vault";
+        return `Red Sync ${this.manifest.version}, protocol ${PROTOCOL_VERSION}, Obsidian ${apiVersion}, ${platform}, ${vault}, device ${this.deviceSettings?.deviceId}`;
     }
 
     debugReport(): string {
-        const { kdfSalt: _salt, keyCheck: _check, ...settings } = this.deviceSettings ?? ({} as DeviceSettings);
+        const settings = this.deviceSettings;
+        const switches = { paused: settings?.paused, silenced: settings?.silenced, debug: settings?.debug };
         return [
-            `Red Sync ${this.manifest.version}, Obsidian ${apiVersion}, ${Platform.isMobile ? "mobile" : "desktop"}`,
+            this.about(),
             `Status: ${statusText(this.status)}`,
-            `Settings: ${JSON.stringify(settings)}`,
+            `Settings: ${JSON.stringify(switches)}`,
             "",
-            ...this.logLines.slice(-100),
+            ...this.markedLines.slice(-100).map(this.redactor()),
         ].join("\n");
     }
 

@@ -9,6 +9,7 @@ import type { Change } from "./protocol/Change";
 import type { FileEntry } from "./protocol/FileEntry";
 import type { ServerMessage } from "./protocol/ServerMessage";
 import type { VersionEntry } from "./protocol/VersionEntry";
+import { named } from "./log";
 import type { LocalState } from "./state";
 
 /** A local change is uploaded once typing pauses this long… */
@@ -87,6 +88,8 @@ export class SyncEngine {
     private storageFullSaid = false;
     /** The server speaks another protocol version: stopped until one of them is updated. */
     private unsupported = false;
+    /** The state last reported, to record changes of it. */
+    private reported?: Status["state"];
     /** Downloads started a few files ahead of the one being applied. */
     private prefetched = new Map<string, Promise<ArrayBuffer>>();
 
@@ -103,6 +106,7 @@ export class SyncEngine {
             message: (message) => {
                 switch (message.type) {
                     case "welcome":
+                        this.hooks.debug(`Connected: the server is at change ${message.headSeq}, this device at ${this.state.cursor.seq}.`);
                         // The server resends everything after the cursor: drop what an earlier connection left.
                         this.incoming.length = 0;
                         if (this.state.cursor.epoch === null) {
@@ -135,6 +139,7 @@ export class SyncEngine {
                     this.report();
                 }
             },
+            debug: (message) => this.hooks.debug(message),
         });
     }
 
@@ -255,6 +260,7 @@ export class SyncEngine {
                 await task();
             } catch (error) {
                 this.hooks.log(`Synchronisation step failed: ${String(error)}`);
+                if (error instanceof Error && error.stack) this.hooks.debug(error.stack);
             } finally {
                 this.running--;
                 this.report();
@@ -263,10 +269,20 @@ export class SyncEngine {
     }
 
     private report(): void {
-        if (this.unsupported) return this.hooks.status({ state: "stopped", reason: "Update Red Sync on this device and the server." });
         const pending = this.running + this.waiting.size + this.debounced.size;
-        if (!this.socket.connected) this.hooks.status({ state: "offline", pending });
-        else this.hooks.status({ state: pending > 0 ? "syncing" : "synced", pending });
+        const status: Status = this.unsupported
+            ? { state: "stopped", reason: "Update Red Sync on this device and the server." }
+            : { state: !this.socket.connected ? "offline" : pending > 0 ? "syncing" : "synced", pending };
+        // Synced and syncing alternate with every edit: only going online, offline, or stopping is recorded.
+        const state = status.state === "syncing" ? "synced" : status.state;
+        if (state !== this.reported) this.hooks.debug(`Status: ${status.state}.`);
+        this.reported = state;
+        this.hooks.status(status);
+    }
+
+    /** Every path this device has synchronised, deleted ones included. */
+    paths(): Iterable<string> {
+        return this.state.files.keys();
     }
 
     /** Finds files changed while Obsidian was closed. */
@@ -279,6 +295,7 @@ export class SyncEngine {
         }
         for (const folder of this.app.vault.getAllFolders()) if (!this.state.get(`${folder.path}/`)?.blobId) this.waiting.add(`${folder.path}/`);
         const missing = [...this.state.files].filter(([path, entry]) => entry.blobId !== null && !this.exists(path));
+        this.hooks.debug(`Start-up scan: ${this.waiting.size} changed while Obsidian was closed, ${missing.length} missing.`);
         if (this.massDeletion(missing.length)) {
             this.hooks.notice(
                 `Red Sync: ${missing.length} synchronised files are missing from this vault, so they were not deleted on your other devices. To bring them back, select 'Check everything again' in Red Sync's settings.`,
@@ -294,6 +311,7 @@ export class SyncEngine {
      * first (HEAD) would save nothing, and Obsidian's HTTP client on Android fails on bodiless answers.
      */
     private async uploadBatch(paths: string[]): Promise<void> {
+        const started = Date.now();
         const prepared = (await inParallel(paths, PARALLEL_UPLOADS, (path) => this.prepare(path))).filter((p): p is Prepared => p !== null);
         if (prepared.length === 0) return;
         const results = await this.socket.commit(prepared.map((p) => p.op));
@@ -318,11 +336,12 @@ export class SyncEngine {
         }
         for (const p of refused) {
             this.tooLarge.set(p.path, stamp(p.local!));
-            this.hooks.notice(`Red Sync: ${p.path} is larger than the server accepts, so it stays on this device only.`);
+            this.hooks.notice(`Red Sync: ${named(p.path)} is larger than the server accepts, so it stays on this device only.`);
         }
         for (const [i, p] of prepared.entries()) {
             if (!refused.has(p)) await this.handleResult(p.path, p.baseBlob, p.local, p.blobId, results[i]);
         }
+        this.hooks.debug(`Uploaded ${prepared.length} of ${paths.length} paths, ${uploaded.length} with new content, ${refused.size} refused (${Date.now() - started} ms).`);
     }
 
     /** The commit for a changed path; null when the path matches the last sync. */
@@ -348,7 +367,7 @@ export class SyncEngine {
     }
 
     private async handleResult(path: string, baseBlob: string | null, local: Local | null, blobId: string | null, result: CommitResult) {
-        this.hooks.debug(`Commit ${path} (${short(blobId)} on ${short(baseBlob)}): ${result.status}${"version" in result ? ` version ${result.version}` : ""}.`);
+        this.hooks.debug(`Commit ${named(path)} (${short(blobId)} on ${short(baseBlob)}): ${result.status}${"version" in result ? ` version ${result.version}` : ""}.`);
         switch (result.status) {
             case "ok":
                 await this.remember(path, result.version, blobId);
@@ -373,11 +392,13 @@ export class SyncEngine {
         );
         let next = 0;
         let applied = this.state.cursor.seq;
+        const started = Date.now();
         try {
             for (const message of messages) {
                 if (message.upTo <= applied) continue;
                 if (message.after > applied) {
                     // Changes are missing (an earlier batch failed): have the server send everything after the cursor again.
+                    this.hooks.debug(`Changes after ${applied} are missing (these follow ${message.after}): reconnecting.`);
                     this.socket.restart();
                     return;
                 }
@@ -392,7 +413,9 @@ export class SyncEngine {
                 }
                 applied = message.upTo;
             }
+            if (todo.length > 0) this.hooks.debug(`Applied ${todo.length} of ${changes.length} changes, up to ${applied} (${Date.now() - started} ms).`);
         } catch (error) {
+            this.hooks.debug(`Applying changes failed at ${applied}: reconnecting.`);
             this.socket.restart();
             throw error;
         } finally {
@@ -409,7 +432,7 @@ export class SyncEngine {
         if (entry && change.version <= entry.version) return;
         const local = await this.readLocal(path);
         const localId = local ? await this.codec.blobId(local.data) : null;
-        this.hooks.debug(`Change ${change.seq}: ${path} version ${change.version} (${short(change.blobId)}); here version ${entry?.version} (${short(entry?.blobId)}), file ${short(localId)}.`);
+        this.hooks.debug(`Change ${change.seq}: ${named(path)} version ${change.version} (${short(change.blobId)}); here version ${entry?.version} (${short(entry?.blobId)}), file ${short(localId)}.`);
         await this.unlessUnavailable(path, async () => {
             if (localId === change.blobId) {
                 await this.remember(path, change.version, change.blobId);
@@ -430,7 +453,7 @@ export class SyncEngine {
             await work();
         } catch (error) {
             if (!(error instanceof ServerError && (error.status === 404 || error.status === 413))) throw error;
-            this.hooks.notice(`Red Sync: ${path} cannot be downloaded from the server (${error.message}), so it was skipped. To try again, select 'Check everything again' in Red Sync's settings.`);
+            this.hooks.notice(`Red Sync: ${named(path)} cannot be downloaded from the server (${error.message}), so it was skipped. To try again, select 'Check everything again' in Red Sync's settings.`);
         }
     }
 
@@ -478,7 +501,7 @@ export class SyncEngine {
         const lower = path.toLowerCase();
         const clash = this.app.vault.getFiles().find((file) => file.path !== path && file.path.toLowerCase() === lower);
         if (!clash) return false;
-        this.hooks.notice(`Red Sync: ${path} and ${clash.path} differ only in capital letters, which this device cannot keep apart. Rename one of them on another device.`);
+        this.hooks.notice(`Red Sync: ${named(path)} and ${named(clash.path)} differ only in capital letters, which this device cannot keep apart. Rename one of them on another device.`);
         return true;
     }
 
@@ -518,7 +541,7 @@ export class SyncEngine {
             if (merged !== null) {
                 await this.remember(path, remote.version, remote.blobId);
                 if (merged !== toText(theirs)) this.waiting.add(path);
-                this.hooks.log(`Merged changes to ${path} from another device.`);
+                this.hooks.log(`Merged changes to ${named(path)} from another device.`);
                 return;
             }
         }
@@ -536,11 +559,12 @@ export class SyncEngine {
         await this.remember(path, remote.version, remote.blobId);
         if (mineIsNewer) this.waiting.add(path);
         this.waiting.add(copy);
-        this.hooks.notice(`Red Sync: ${path} was changed on two devices. The other version is saved as ${copy}.`);
+        this.hooks.notice(`Red Sync: ${named(path)} was changed on two devices. The other version is saved as ${named(copy)}.`);
     }
 
     /** Compares every file with the server's listing; after a new device joins or the server lost history. */
     private async reconcile(): Promise<void> {
+        const started = Date.now();
         const listing = await this.server.listing();
         const seen = new Set<string>();
         const deletedHere: [string, FileEntry][] = [];
@@ -593,6 +617,9 @@ export class SyncEngine {
             if (!seen.has(path) && !this.exists(path)) await this.state.remove(path);
         }
         this.prefetched.clear();
+        this.hooks.debug(
+            `Compared ${listing.files.length} paths with the server up to change ${listing.headSeq}: ${missing.length} missing here, ${deletedHere.length} deleted here, ${this.waiting.size} to upload (${Date.now() - started} ms).`,
+        );
         this.epoch = listing.epoch;
         await this.state.setCursor({ epoch: listing.epoch, seq: listing.headSeq });
         // Reconnect from the listing's position, so changes made meanwhile arrive in order.

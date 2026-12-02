@@ -69,6 +69,8 @@ async function setUpThroughDialogues() {
     lastLink = link;
 }
 await waitUntil("both devices connect", async () => (await synced(a)) && (await synced(b)), 10_000);
+// The detailed log, kept in a file on both devices from here on; checked for personal data at the end.
+for (const page of [a, b]) await run(page, "await app.vault.adapter.remove(plugin.logFile).catch(() => {}); plugin.saveDeviceSettings({ debug: true });");
 
 // Files.
 await run(a, `await app.vault.createFolder("Notes"); await app.vault.create("Notes/hello.md", "Hello from A");`);
@@ -243,6 +245,28 @@ const keptOnA = (await read(a, "Case.md")) === "upper" && (await read(a, "case.m
 const caseOk = keptOnA && onB.length === 1 && (await read(b, onB[0])) === (onB[0] === "Case.md" ? "upper" : "lower");
 if (!caseOk) failures++;
 console.log(`${caseOk ? "PASS" : "FAIL"} names differing only in case: A keeps both, B keeps one intact (B has ${JSON.stringify(onB)})`);
+
+// The detailed log records what happened, and nothing personal.
+for (const [name, page] of [["A", a], ["B", b]] as const) {
+    const { log, personal } = await run<{ log: string; personal: string[] }>(
+        page,
+        `
+        const settings = plugin.deviceSettings;
+        const paths = [...plugin.engine.paths()];
+        const names = paths.filter((path) => !path.endsWith("/")).map((path) => path.slice(path.lastIndexOf("/") + 1));
+        return {
+            log: await app.vault.adapter.read(plugin.logFile).catch(() => ""),
+            personal: [...paths, ...names, new URL(settings.serverUrl).host, settings.vaultId, settings.deviceName],
+        };`,
+    );
+    await run(page, "await plugin.flushLog();");
+    const full = await run<string>(page, "return await plugin.detailedLog();");
+    const leaked = personal.filter((text) => text.length >= 3 && full.includes(text));
+    const recorded = ["Status: ", "Connected: the server is at change", "Commit [", "Uploaded "].every((text) => full.includes(text));
+    const ok = leaked.length === 0 && recorded && full.length >= log.length;
+    if (!ok) failures++;
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}'s detailed log records the sync without personal data (${full.split("\n").length} lines${leaked.length ? `; leaked ${JSON.stringify(leaked.slice(0, 5))}` : ""}${recorded ? "" : "; expected lines missing"})`);
+}
 
 if (ENCRYPTED) {
     // What the server stores: no names, no content.

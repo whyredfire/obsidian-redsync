@@ -52,7 +52,7 @@ That is all. The status bar shows 'Synchronised', 'Synchronising', or 'Offline' 
 - **Something did not arrive**: **Settings → Red Sync → Check everything again** compares every file with the server and fixes any difference.
 - **'Update Red Sync on this device and the server'**: the device and the server run releases that cannot talk to each other. Update both.
 - **'Storage on the server is full'**: ask the server's owner for more; your changes stay on the device until then.
-- **Asking for help**: turn on **Detailed log**, reproduce the problem, then **Copy debug report** and attach it to an issue. The report holds no passphrase or token.
+- **Asking for help**: turn on **Detailed log** and use Obsidian as usual. It records every change, upload, and connection in `.obsidian/red-sync-debug.log` (up to 8 MB), with file names, the vault's folder, and the server's address replaced by codes, and never any note contents. When something goes wrong, select **Copy detailed log** (or **Copy debug report** for the last 100 lines) and attach it to an issue. Neither holds a passphrase or token.
 
 ## FAQ
 
@@ -110,8 +110,8 @@ R2 holds every file, its versions from the last 30 days, a snapshot of each vaul
 - **Account**: Red Sync needs a Red Sync server, which you host yourself (see [Hosting the server](#hosting-the-server)), and an invite code from that server's owner. There is no hosted service and nothing to pay for.
 - **Network use**: the plug-in connects only to the server address you enter, over HTTPS and a WebSocket, to upload and download the vault's files and their history. With end-to-end encryption on, file contents and names are encrypted on the device before they are sent; with it off, the server's owner can read them.
 - **Vault access**: to synchronise the vault, the plug-in lists and reads every file in it (the `.obsidian` folder excepted) and writes the changes that come from your other devices.
-- **Clipboard**: the plug-in only writes to the clipboard, when you select a copy button (the setup link, the log, or the debug report). It never reads it.
-- **Data on the device**: the server's access token and the passphrase are kept in Obsidian's secret storage on each device.
+- **Clipboard**: the plug-in only writes to the clipboard, when you select a copy button (the setup link, the log, the detailed log, or the debug report). It never reads it.
+- **Data on the device**: the server's access token and the passphrase are kept in Obsidian's secret storage on each device. With **Detailed log** on, a log without file names or note contents is kept in `.obsidian/red-sync-debug.log`; it stays on the device unless you copy it.
 - No telemetry, no advertising, and no access to files outside the vault.
 
 ## Development

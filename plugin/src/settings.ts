@@ -172,8 +172,18 @@ export class RedSyncSettingTab extends PluginSettingTab {
                     },
                     {
                         name: "Detailed log",
-                        desc: "Also record every change and upload in the log, to find out why something does not synchronise.",
+                        desc: "Also record every change, upload, and connection, and keep the log in a file, to find out why something does not synchronise. File names and the server's address are replaced by codes in the file; note contents are never recorded.",
                         control: { type: "toggle", key: "debug" },
+                    },
+                    {
+                        name: "Copy detailed log",
+                        desc: `Everything recorded with 'Detailed log' on, to share when asking for help. On a computer, it is also in the vault's ${plugin.logFile}.`,
+                        action: async () => {
+                            const text = await plugin.detailedLog();
+                            if (!text) return new Notice("Red Sync: nothing recorded yet. Turn on 'Detailed log' first.");
+                            await navigator.clipboard.writeText(text);
+                            new Notice("Red Sync: detailed log copied.");
+                        },
                     },
                     { name: "Show log", action: () => new TextModal(this.app, "Red Sync log", plugin.logLines.join("\n") || "Nothing yet.").open() },
                     {
@@ -202,6 +212,7 @@ export class RedSyncSettingTab extends PluginSettingTab {
         }
         plugin.saveDeviceSettings({ [key]: value });
         if (key === "paused") await plugin.startSync();
+        if (key === "debug" && value) plugin.log(plugin.about());
     }
 
     /** Storage and devices come from the server; fetched when the page is drawn, at most every few seconds. */
