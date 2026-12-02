@@ -689,16 +689,19 @@ export class SyncEngine {
      * on disk), with no await between reading and writing so no keystroke is lost. Null when they cannot be combined.
      */
     private async mergeText(path: string, base: string, theirs: string): Promise<string | null> {
-        let editor = this.editorFor(path);
-        if (editor) {
+        let view = this.editorFor(path);
+        if (view) {
             // Merging into a word being typed can split it; wait for a pause (but not forever).
             const start = Date.now();
             while (Date.now() - (this.lastTyped.get(path) ?? 0) < IDLE_MS && Date.now() - start < 5000) await sleep(100);
-            editor = this.editorFor(path);
+            view = this.editorFor(path);
         }
-        if (editor) {
-            const merged = mergeFile(path, base, editor.getValue(), theirs, parseYaml);
-            if (merged !== null) applyToEditor(editor, merged);
+        if (view) {
+            const merged = mergeFile(path, base, view.editor.getValue(), theirs, parseYaml);
+            if (merged !== null) {
+                applyToEditor(view.editor, merged);
+                await view.save();
+            }
             return merged;
         }
         const file = this.app.vault.getFileByPath(path);
@@ -723,10 +726,14 @@ export class SyncEngine {
         await this.state.set(path, { version, blobId, mtime: stat?.mtime ?? 0, size: stat?.size ?? 0 });
     }
 
-    private editorFor(path: string): Editor | null {
+    /**
+     * The open note being edited at `path`. Not one in reading view: Obsidian does not save its hidden editor, so a
+     * change made there would never reach the file.
+     */
+    private editorFor(path: string): MarkdownView | null {
         if (!isText(path)) return null;
         for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-            if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) return leaf.view.editor;
+            if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path && leaf.view.getMode() === "source") return leaf.view;
         }
         return null;
     }
@@ -736,16 +743,20 @@ export class SyncEngine {
         if (isFolder(path)) return this.exists(path) ? { data: new ArrayBuffer(0), mtime: 0, size: 0 } : null;
         const file = this.app.vault.getFileByPath(path);
         if (!file) return null;
-        const editor = this.editorFor(path);
-        const data = editor ? toData(editor.getValue()) : await this.app.vault.readBinary(file);
+        const view = this.editorFor(path);
+        const data = view ? toData(view.editor.getValue()) : await this.app.vault.readBinary(file);
         return { data, mtime: file.stat.mtime, size: file.stat.size };
     }
 
-    /** Writes a file; an open note is changed in its editor instead, so the cursor and undo history stay. */
+    /**
+     * Writes a file; a note being edited is changed in its editor instead, so the cursor and undo history stay, and
+     * saved at once: the file must hold what is remembered as synchronised, even if the app is closed right after.
+     */
     private async writeLocal(path: string, data: ArrayBuffer, mtime?: number): Promise<void> {
-        const editor = this.editorFor(path);
-        if (editor) {
-            applyToEditor(editor, toText(data));
+        const view = this.editorFor(path);
+        if (view) {
+            applyToEditor(view.editor, toText(data));
+            await view.save();
             return;
         }
         const options = mtime ? { mtime } : undefined;

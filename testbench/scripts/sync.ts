@@ -126,6 +126,15 @@ const converged = async () => {
 };
 await waitUntil("typing on both at once converges with both edits", converged, 5000);
 
+// A note open in reading view on B: changes from A reach its file, not only the hidden editor (which Obsidian does not save).
+await run(a, `await app.vault.create("Reading.md", "first");`);
+await waitUntil("a note to read reaches B", async () => (await read(b, "Reading.md")) === "first", LIMIT_MS);
+await run(b, `const leaf = app.workspace.getLeaf(true); await leaf.openFile(app.vault.getFileByPath("Reading.md")); await leaf.setViewState({ type: "markdown", state: { file: "Reading.md", mode: "preview" } }); window.readingLeaf = leaf;`);
+await run(a, `await app.vault.modify(app.vault.getFileByPath("Reading.md"), "second");`);
+const readingOnDisk = () => run<string | null>(b, `return await app.vault.adapter.read("Reading.md").catch(() => null);`);
+await waitUntil("an edit reaches the file of a note open in reading view on B", async () => (await readingOnDisk()) === "second", LIMIT_MS);
+await run(b, "window.readingLeaf.detach();");
+
 // Offline: B loses the server, both keep working, B catches up when it returns.
 compose("exec", "-T", "server", "redsync-server", "user", "list"); // keeps the server warm
 execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);

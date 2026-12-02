@@ -40,7 +40,7 @@ export const read = (page: Page, path: string) =>
         `
         const file = app.vault.getFileByPath(arg);
         if (!file) return null;
-        for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === arg) return leaf.view.editor.getValue();
+        for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === arg && leaf.view.getMode() === "source") return leaf.view.editor.getValue();
         // Synchronisation may delete it at this very moment.
         return app.vault.read(file).catch(() => null);`,
         path,
