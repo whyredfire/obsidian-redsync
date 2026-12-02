@@ -85,6 +85,7 @@ pub async fn run(state: &AppState) -> Result<usize> {
         let snapshot = state.db.call(move |c| read_snapshot(c, &id, now)).await?;
         let key = ObjectPath::from(format!("vaults/{vault}/snapshots/{now:013}.json"));
         state.store.put(&key, serde_json::to_vec(&snapshot)?.into()).await?;
+        tracing::debug!("vault {vault}: snapshot of {} paths at change {}", snapshot.files.len(), snapshot.vault.seq);
         let (id, seq) = (vault.clone(), snapshot.vault.seq);
         state.db.call(move |c| c.execute("UPDATE vaults SET snapshot_seq = ?1 WHERE id = ?2", params![seq, id])).await?;
         prune(state.store.as_ref(), vault, now).await?;

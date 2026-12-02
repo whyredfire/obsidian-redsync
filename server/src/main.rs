@@ -45,8 +45,13 @@ async fn run() -> Result<()> {
 }
 
 async fn serve(config: config::Config) -> Result<()> {
+    let mut filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // Every commit, change sent, and blob stored or fetched; never a path, as unencrypted vaults' path IDs are paths.
+    if matches!(std::env::var("REDSYNC_DEBUG").as_deref(), Ok("1" | "true" | "yes")) {
+        filter = filter.add_directive("redsync_server=debug".parse()?);
+    }
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(filter)
         // Colours only on a terminal; docker logs and journald show the escape codes otherwise.
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();

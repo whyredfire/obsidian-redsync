@@ -18,6 +18,11 @@ use crate::config::{
 };
 use crate::db::{now_ms, random_id};
 
+/// The start of a blob ID, enough to follow it through a log.
+pub fn short(blob: &str) -> &str {
+    &blob[..blob.len().min(8)]
+}
+
 pub fn cache_path(state: &AppState, vault: &str, blob: &str) -> PathBuf {
     state.config.data_dir.join("blobs").join(vault).join(&blob[..blob.len().min(2)]).join(blob)
 }
@@ -97,7 +102,9 @@ pub async fn ensure_cached(state: &AppState, vault: &str, blob: &str) -> ApiResu
         Err(error) => return Err(error.into()),
     };
     // No size limit: it was checked on upload, and a limit lowered since must not hide what is stored.
-    write_atomically(state, &path, stream, i64::MAX).await?;
+    let started = std::time::Instant::now();
+    let size = write_atomically(state, &path, stream, i64::MAX).await?;
+    tracing::debug!("vault {vault}: blob {} fetched from the object store, {size} bytes in {} ms", short(blob), started.elapsed().as_millis());
     let (vault, blob) = (vault.to_owned(), blob.to_owned());
     state
         .db
@@ -153,7 +160,9 @@ pub async fn upload_pending(state: &AppState) -> Result<usize> {
             }
             Err(error) => return Err(error).context("reading a cached blob"),
         };
+        let (size, started) = (bytes.len(), std::time::Instant::now());
         state.store.put(&object_path(&vault, &blob), PutPayload::from(bytes)).await?;
+        tracing::debug!("vault {vault}: blob {} copied to the object store, {size} bytes in {} ms", short(&blob), started.elapsed().as_millis());
         state
             .db
             .call(move |c| c.execute("UPDATE blobs SET in_r2 = 1 WHERE vault_id = ?1 AND blob_id = ?2", params![vault, blob]))
@@ -300,6 +309,9 @@ pub async fn evict(state: &AppState) -> Result<usize> {
         }
     }
     let count = victims.len();
+    if count > 0 {
+        tracing::debug!("{count} blobs left the cache");
+    }
     state
         .db
         .call(move |c| -> rusqlite::Result<()> {

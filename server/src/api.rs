@@ -368,9 +368,11 @@ async fn put_blob(
         return Err(ApiError::BadRequest("Invalid blob ID."));
     }
     if blobs::exists(&state, &vault, &blob).await? {
+        tracing::debug!("vault {vault}: blob {} already stored", blobs::short(&blob));
         return Ok((StatusCode::OK, Json(json!({ "stored": true }))));
     }
     let size = blobs::receive(&state, &vault, &blob, body).await?;
+    tracing::debug!("vault {vault}: blob {} received, {size} bytes", blobs::short(&blob));
     let (vault_id, blob_id) = (vault.clone(), blob.clone());
     let stored = state
         .db

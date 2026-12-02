@@ -16,6 +16,7 @@ data:
   REDSYNC_CACHE_MAX: {{ .Values.server.cacheMax | quote }}
   REDSYNC_MAX_FILE: {{ .Values.server.maxFile | quote }}
   REDSYNC_SNAPSHOT_HOURS: {{ .Values.server.snapshotHours | quote }}
+  REDSYNC_DEBUG: {{ .Values.server.debug | quote }}
   RUST_LOG: {{ .Values.server.logLevel | quote }}
 ---
 apiVersion: v1

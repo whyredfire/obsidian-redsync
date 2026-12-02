@@ -28,6 +28,8 @@ server:
   maxFile: 100MB
   snapshotHours: 6
   logLevel: info
+  # Log every commit, change sent, and file stored, without file names
+  debug: false
   resources:
     requests:
       cpu: 10m

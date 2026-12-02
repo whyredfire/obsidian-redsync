@@ -91,12 +91,13 @@ async fn connected(
         .await?;
     send(&mut sender, &ServerMessage::Welcome { epoch: vault_epoch.clone(), head_seq: head, device_id: device_id.clone() }).await?;
     let mut cursor = if reset {
+        tracing::debug!("device {device_id}: its seq {since} is from another history or older than the log; it compares every file (server at {head})");
         send(&mut sender, &ServerMessage::Reset { epoch: vault_epoch }).await?;
         head
     } else {
         since
     };
-    cursor = backfill(state, &mut sender, &vault, cursor).await?;
+    cursor = backfill(state, &mut sender, &vault, &device_id, cursor).await?;
 
     let outcome = live(state, &mut sender, &mut receiver, &mut events, &vault, &device_id, &mut cursor).await;
     // Thinning the history keeps the versions a device last saw (sync::thin_history).
@@ -124,7 +125,17 @@ async fn live(
                     ClientMessage::Commit { req, ops } => {
                         let (vault_id, device, request) = (vault.to_owned(), device_id.to_owned(), req.clone());
                         let count = ops.len();
+                        let proposed: Vec<(i64, Option<String>)> = ops.iter().map(|op| (op.base_version, op.blob_id.clone())).collect();
                         let (results, changes) = state.db.call(move |c| sync::commit(c, &vault_id, &device, &request, &ops)).await?;
+                        for ((base, blob), result) in proposed.iter().zip(&results) {
+                            let content = blob.as_deref().map_or("a deletion".into(), |id| format!("content {}", crate::blobs::short(id)));
+                            let outcome = match result {
+                                CommitResult::Ok { version, seq } => format!("version {version} as change {seq}"),
+                                CommitResult::Conflict { version, .. } => format!("conflict, the server has version {version}"),
+                                CommitResult::MissingBlob => "content not uploaded yet".into(),
+                            };
+                            tracing::debug!("device {device_id}: {content} on version {base}: {outcome}");
+                        }
                         let conflicts = results.iter().filter(|r| matches!(r, CommitResult::Conflict { .. })).count();
                         let missing = results.iter().filter(|r| matches!(r, CommitResult::MissingBlob)).count();
                         tracing::info!("device {device_id}: {count} changes sent, {} accepted, {conflicts} conflicts, {missing} awaiting content", changes.len());
@@ -143,13 +154,17 @@ async fn live(
             event = events.recv() => match event {
                 Ok(Event::Change(change)) if change.seq == *cursor + 1 => {
                     let after = std::mem::replace(cursor, change.seq);
+                    tracing::debug!("device {device_id}: sent change {}", change.seq);
                     send(sender, &ServerMessage::Changes { after, up_to: *cursor, items: vec![change], more: false }).await?;
                 }
                 // A gap (or a missed message): read the log instead.
-                Ok(Event::Change(change)) if change.seq > *cursor => *cursor = backfill(state, sender, vault, *cursor).await?,
+                Ok(Event::Change(change)) if change.seq > *cursor => *cursor = backfill(state, sender, vault, device_id, *cursor).await?,
                 Ok(Event::Revoked(id)) if id == device_id => return close(sender, CLOSE_REVOKED, "revoked").await,
                 Ok(_) => {}
-                Err(RecvError::Lagged(_)) => *cursor = backfill(state, sender, vault, *cursor).await?,
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::debug!("device {device_id}: {skipped} live changes missed, reading the log");
+                    *cursor = backfill(state, sender, vault, device_id, *cursor).await?;
+                }
                 Err(RecvError::Closed) => return Ok(()),
             },
             _ = ping.tick() => {
@@ -169,7 +184,7 @@ async fn live(
 }
 
 /// Sends every logged change after `cursor` in pages; returns the new cursor.
-async fn backfill(state: &AppState, sender: &mut Sender, vault: &str, mut cursor: i64) -> Result<i64> {
+async fn backfill(state: &AppState, sender: &mut Sender, vault: &str, device_id: &str, mut cursor: i64) -> Result<i64> {
     loop {
         let (vault_id, from) = (vault.to_owned(), cursor);
         let mut items = state.db.call(move |c| sync::changes_since(c, &vault_id, from, PAGE + 1)).await?;
@@ -179,6 +194,7 @@ async fn backfill(state: &AppState, sender: &mut Sender, vault: &str, mut cursor
         let more = items.len() as i64 > PAGE;
         items.truncate(PAGE as usize);
         cursor = items.last().map_or(cursor, |change| change.seq);
+        tracing::debug!("device {device_id}: sent {} logged changes after {from}, up to {cursor}", items.len());
         send(sender, &ServerMessage::Changes { after: from, items, up_to: cursor, more }).await?;
         if !more {
             return Ok(cursor);

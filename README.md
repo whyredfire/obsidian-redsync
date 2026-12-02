@@ -83,6 +83,8 @@ docker compose exec server redsync-server user add mum --quota 10GB
 docker compose exec server redsync-server help    # every command
 ```
 
+To look into a problem, set `REDSYNC_DEBUG=true` in `.env` and run `docker compose up -d`: the server then also logs every commit, change sent, and file stored (`docker compose logs server`), naming changes by number and never by file name.
+
 ### On Kubernetes
 
 The chart in `chart/` runs the server with Litestream as a sidecar, on one pod with a volume (SQLite allows a single writer, so it never runs two):

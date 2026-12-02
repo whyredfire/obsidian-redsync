@@ -34,6 +34,6 @@ cd testbench && bun run fuzz -- --seed 1 [--safe]   # random use of both devices
 cd testbench && docker compose exec server redsync-server user add <name>   # prints an invite code
 ```
 
-The server is configured by environment variables: `REDSYNC_DATA` (data folder), `REDSYNC_STORE` (`s3://bucket/prefix` with the standard `AWS_*` variables, or `file:///path`), `REDSYNC_CACHE_MAX`, `REDSYNC_MAX_FILE`, `REDSYNC_SNAPSHOT_HOURS`, `REDSYNC_LISTEN`. Fixed limits are in `server/src/config.rs`.
+The server is configured by environment variables: `REDSYNC_DATA` (data folder), `REDSYNC_STORE` (`s3://bucket/prefix` with the standard `AWS_*` variables, or `file:///path`), `REDSYNC_CACHE_MAX`, `REDSYNC_MAX_FILE`, `REDSYNC_SNAPSHOT_HOURS`, `REDSYNC_LISTEN`, `REDSYNC_DEBUG` (detailed log, without paths). Fixed limits are in `server/src/config.rs`.
 
 Device A: https://localhost:47381 (DevTools port 47391). Device B: https://localhost:47382 (DevTools port 47392). Server: http://localhost:47380.
