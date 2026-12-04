@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use object_store::{ObjectStore, ObjectStoreExt};
 use object_store::memory::InMemory;
 use object_store::path::Path as ObjectPath;
-use redsync_server::config::Config;
+use redsync_server::config::{self, Config};
 use redsync_server::protocol::{ClientMessage, CommitOp, CommitResult, Joined, Listing, PROTOCOL_VERSION, ServerMessage};
 use redsync_server::{AppState, State, admin, blobs, db, router, snapshots, sync};
 use serde_json::{Value, json};
@@ -121,6 +121,32 @@ async fn health_answers_ok() {
 }
 
 #[tokio::test]
+async fn plug_ins_older_than_supported_are_refused_and_0_2_0_is_assumed_when_unsent() {
+    let bench = bench().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = bench.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let laptop = bench.new_vault("me").await;
+    let hello = |plugin: Option<&str>| {
+        let mut hello = json!({ "type": "hello", "vault": laptop.vault.id, "token": laptop.token, "epoch": null, "since": 0, "protocol": PROTOCOL_VERSION });
+        if let Some(plugin) = plugin {
+            hello["plugin"] = plugin.into();
+        }
+        Message::Text(hello.to_string().into())
+    };
+
+    let (mut socket, _) = connect_async(format!("ws://{address}/v1/ws")).await.unwrap();
+    socket.send(hello(Some("0.0.1"))).await.unwrap();
+    assert_eq!(next(&mut socket).await, Err(4000));
+
+    let (mut socket, _) = connect_async(format!("ws://{address}/v1/ws")).await.unwrap();
+    socket.send(hello(None)).await.unwrap();
+    let Ok(ServerMessage::Welcome { deprecated, .. }) = next(&mut socket).await else { panic!("no welcome") };
+    assert_eq!(deprecated, config::release("0.2.0") < config::release(config::DEPRECATED_BELOW));
+}
+
+#[tokio::test]
 async fn invites_and_enrolments_are_single_use() {
     let bench = bench().await;
     let invite = bench.invite("mum").await;
@@ -216,6 +242,7 @@ async fn connect(address: &str, device: &Joined, epoch: Option<&str>, since: i64
         epoch: epoch.map(Into::into),
         since,
         protocol: PROTOCOL_VERSION,
+        plugin: config::OLDEST_PLUGIN.into(),
     };
     socket.send(Message::Text(serde_json::to_string(&hello).unwrap().into())).await.unwrap();
     socket

@@ -7,6 +7,10 @@ use ts_rs::TS;
 /// 3: the change log skips seqs once history is thinned, so Changes says which seq it follows.
 pub const PROTOCOL_VERSION: u32 = 3;
 
+fn unsent_plugin() -> String {
+    "0.2.0".into()
+}
+
 /// A message from a device over the WebSocket.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -20,6 +24,9 @@ pub enum ClientMessage {
         #[ts(type = "number")]
         since: i64,
         protocol: u32,
+        /// The plug-in's version; 0.2.0, the one release speaking protocol 3 that does not send it, is assumed.
+        #[serde(default = "unsent_plugin")]
+        plugin: String,
     },
     Commit {
         req: String,
@@ -39,6 +46,8 @@ pub enum ServerMessage {
         #[ts(type = "number")]
         head_seq: i64,
         device_id: String,
+        /// The plug-in is older than config::DEPRECATED_BELOW: it still works, but should be updated.
+        deprecated: bool,
     },
     /// Every change after `after` up to `up_to`; the seqs in between may skip.
     Changes {

@@ -214,7 +214,7 @@ export default class RedSyncPlugin extends Plugin {
                 return this.setStatus({ state: "stopped", reason: "The passphrase is missing. Disconnect and set up sync again." });
             }
         }
-        const account: Account = { serverUrl: settings.serverUrl, vaultId: settings.vaultId, deviceId: settings.deviceId, token };
+        const account: Account = { serverUrl: settings.serverUrl, vaultId: settings.vaultId, deviceId: settings.deviceId, token, plugin: this.manifest.version };
         const state = await LocalState.open(`red-sync-${settings.vaultId}`);
         this.engine = new SyncEngine(this.app, account, state, codec, {
             log: (message) => this.log(message),

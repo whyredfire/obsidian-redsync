@@ -13,7 +13,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::db::now_ms;
 use crate::protocol::{ClientMessage, CommitResult, PROTOCOL_VERSION, ServerMessage};
-use crate::{AppState, Event, api, sync};
+use crate::{AppState, Event, api, config, sync};
 
 const PAGE: i64 = 500;
 const CLOSE_UNSUPPORTED: u16 = 4000;
@@ -45,13 +45,18 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
 
     let first = tokio::time::timeout(Duration::from_secs(10), receiver.next()).await.context("no hello within 10 s")?;
     let Some(Ok(Message::Text(text))) = first else { bail!("expected hello") };
-    let ClientMessage::Hello { vault, token, epoch, since, protocol } = serde_json::from_str(&text)? else {
+    let ClientMessage::Hello { vault, token, epoch, since, protocol, plugin } = serde_json::from_str(&text)? else {
         bail!("expected hello");
     };
     if protocol != PROTOCOL_VERSION {
         tracing::warn!("device refused: protocol {protocol}, this server speaks {PROTOCOL_VERSION}");
         return close(&mut sender, CLOSE_UNSUPPORTED, "unsupported protocol version").await;
     }
+    if config::release(&plugin) < config::release(config::OLDEST_PLUGIN) {
+        tracing::warn!("device refused: plug-in {plugin}, the oldest this server works with is {}", config::OLDEST_PLUGIN);
+        return close(&mut sender, CLOSE_UNSUPPORTED, "unsupported plug-in version").await;
+    }
+    let deprecated = config::release(&plugin) < config::release(config::DEPRECATED_BELOW);
     let auth = match api::authenticate(&state, &token).await? {
         Some(auth) if auth.vault_id == vault => auth,
         _ => {
@@ -60,8 +65,8 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
         }
     };
     let device_id = auth.device_id;
-    tracing::info!("device {device_id} connected to vault {vault} from seq {since}");
-    let result = connected(&state, sender, receiver, &vault, &device_id, epoch, since).await;
+    tracing::info!("device {device_id} (plug-in {plugin}) connected to vault {vault} from seq {since}");
+    let result = connected(&state, sender, receiver, &vault, &device_id, epoch, since, deprecated).await;
     tracing::info!("device {device_id} disconnected{}", result.as_ref().err().map(|e| format!(": {e:#}")).unwrap_or_default());
     result
 }
@@ -74,6 +79,7 @@ async fn connected(
     device_id: &str,
     epoch: Option<String>,
     since: i64,
+    deprecated: bool,
 ) -> Result<()> {
     let (vault, device_id) = (vault.to_owned(), device_id.to_owned());
 
@@ -89,7 +95,7 @@ async fn connected(
             Ok((vault_epoch, head, reset))
         })
         .await?;
-    send(&mut sender, &ServerMessage::Welcome { epoch: vault_epoch.clone(), head_seq: head, device_id: device_id.clone() }).await?;
+    send(&mut sender, &ServerMessage::Welcome { epoch: vault_epoch.clone(), head_seq: head, device_id: device_id.clone(), deprecated }).await?;
     let mut cursor = if reset {
         tracing::debug!("device {device_id}: its seq {since} is from another history or older than the log; it compares every file (server at {head})");
         send(&mut sender, &ServerMessage::Reset { epoch: vault_epoch }).await?;

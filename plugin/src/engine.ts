@@ -88,6 +88,7 @@ export class SyncEngine {
     private tooLarge = new Map<string, string>();
     /** The notice that storage on the server is full was shown; once per start is enough. */
     private storageFullSaid = false;
+    private deprecatedSaid = false;
     /** The server speaks another protocol version: stopped until one of them is updated. */
     private unsupported = false;
     /** The state last reported, to record changes of it. */
@@ -111,6 +112,10 @@ export class SyncEngine {
                         this.hooks.debug(`Connected: the server is at change ${message.headSeq}, this device at ${this.state.cursor.seq}.`);
                         // The server resends everything after the cursor: drop what an earlier connection left.
                         this.incoming.length = 0;
+                        if (message.deprecated && !this.deprecatedSaid) {
+                            this.deprecatedSaid = true;
+                            this.hooks.notice("Red Sync: your server will soon stop working with this version of Red Sync. Update Red Sync on this device.");
+                        }
                         if (this.state.cursor.epoch === null) {
                             this.enqueue(() => this.reconcile());
                         } else {

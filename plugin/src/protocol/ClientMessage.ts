@@ -8,4 +8,8 @@ export type ClientMessage = { "type": "hello", vault: string, token: string,
 /**
  * None on the first connection of a device.
  */
-epoch: string | null, since: number, protocol: number, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping" };
+epoch: string | null, since: number, protocol: number, 
+/**
+ * The plug-in's version; 0.2.0, the one release speaking protocol 3 that does not send it, is assumed.
+ */
+plugin: string, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping" };

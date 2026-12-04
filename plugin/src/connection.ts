@@ -18,6 +18,8 @@ export interface Account {
     vaultId: string;
     deviceId: string;
     token: string;
+    /** This plug-in's version, which the server checks against the versions it supports. */
+    plugin: string;
 }
 
 export class ServerError extends Error {
@@ -189,6 +191,7 @@ export class Socket {
                 epoch: cursor.epoch,
                 since: cursor.seq,
                 protocol: PROTOCOL_VERSION,
+                plugin: this.account.plugin,
             });
         };
         ws.onmessage = (event) => {

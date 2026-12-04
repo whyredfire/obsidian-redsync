@@ -29,6 +29,16 @@ pub const REQUEST_TTL_MS: i64 = DAY_MS;
 pub const INVITE_TTL_MS: i64 = 7 * DAY_MS;
 pub const ENROLMENT_TTL_MS: i64 = 15 * 60_000;
 pub const DEFAULT_QUOTA: &str = "10GB";
+/// Older plug-ins are refused. Raise it when the server stops working with them; the protocol version guards the messages.
+pub const OLDEST_PLUGIN: &str = "0.2.0";
+/// Older plug-ins still sync but are told to update. Raise it a release or more before OLDEST_PLUGIN.
+pub const DEPRECATED_BELOW: &str = "0.2.0";
+
+/// Major, minor, and patch of a version such as "0.2.1-debug.3"; a part that does not parse counts as 0.
+pub fn release(version: &str) -> [u32; 3] {
+    let mut parts = version.split(['.', '-']).map(|part| part.parse().unwrap_or(0));
+    [(); 3].map(|_| parts.next().unwrap_or(0))
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -113,5 +123,13 @@ mod tests {
         assert_eq!(parse_size("512").unwrap(), 512);
         assert!(parse_size("lots").is_err());
         assert_eq!(format_size(3 << 29), "1.5 GB");
+    }
+
+    #[test]
+    fn releases() {
+        assert_eq!(release("0.2.1-debug.3"), [0, 2, 1]);
+        assert_eq!(release("1.10"), [1, 10, 0]);
+        assert!(release("0.10.0") > release("0.9.9"));
+        assert_eq!(release("nonsense"), [0, 0, 0]);
     }
 }
