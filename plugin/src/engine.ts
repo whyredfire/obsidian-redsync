@@ -22,7 +22,7 @@ const MASS_DELETION_SHARE = 0.25;
 /** Paths per commit, and uploads at once, so a first sync of thousands of files is not one round trip per file. */
 const BATCH = 50;
 const PARALLEL_UPLOADS = 6;
-/** A file that fails this many times in a row is skipped. */
+/** A file that fails this many times in a row is skipped; a step that does is reported as failing. */
 const FAILURES_ALLOWED = 3;
 
 /** Folders are synchronised as entries of their own, their path ending in "/", so empty ones reach other devices too. */
@@ -34,6 +34,7 @@ type Changes = Extract<ServerMessage, { type: "changes" }>;
 
 export type Status =
     | { state: "synced" | "syncing" | "offline"; pending: number }
+    | { state: "failing"; reason: string; pending: number }
     | { state: "stopped"; reason: string };
 
 interface Local {
@@ -91,6 +92,9 @@ export class SyncEngine {
     /** The notice that storage on the server is full was shown; once per start is enough. */
     private storageFullSaid = false;
     private deprecatedSaid = false;
+    /** Steps failed in a row for a reason other than the connection, and the last reason. */
+    private failedSteps = 0;
+    private failure = "";
     /** Failures in a row of writing a file here. */
     private fileFailures = new Map<string, number>();
     /** The server speaks another protocol version: stopped until one of them is updated. */
@@ -269,9 +273,19 @@ export class SyncEngine {
             await previous;
             try {
                 await task();
+                this.failedSteps = 0;
             } catch (error) {
                 this.hooks.log(`Synchronisation step failed: ${String(error)}`);
                 if (error instanceof Error && error.stack) this.hooks.debug(error.stack);
+                // Losing the connection is shown as offline, and retried once it is back.
+                if (!(error instanceof ServerError && error.status === 0)) {
+                    this.failure = error instanceof Error ? error.message : String(error);
+                    // A full server has its own notice.
+                    const full = error instanceof ServerError && error.code === "quotaExceeded";
+                    if (++this.failedSteps === FAILURES_ALLOWED && !full) {
+                        this.hooks.notice(`Red Sync: synchronisation keeps failing (${this.failure}). The log in Red Sync's settings has the details.`);
+                    }
+                }
             } finally {
                 this.running--;
                 this.report();
@@ -283,7 +297,9 @@ export class SyncEngine {
         const pending = this.running + this.waiting.size + this.debounced.size;
         const status: Status = this.unsupported
             ? { state: "stopped", reason: "Update Red Sync on this device and the server." }
-            : { state: !this.socket.connected ? "offline" : pending > 0 ? "syncing" : "synced", pending };
+            : this.failedSteps >= FAILURES_ALLOWED
+              ? { state: "failing", reason: this.failure, pending }
+              : { state: !this.socket.connected ? "offline" : pending > 0 ? "syncing" : "synced", pending };
         // Synced and syncing alternate with every edit: only going online, offline, or stopping is recorded.
         const state = status.state === "syncing" ? "synced" : status.state;
         if (state !== this.reported) this.hooks.debug(`Status: ${status.state}.`);

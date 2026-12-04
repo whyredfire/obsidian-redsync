@@ -230,6 +230,24 @@ await run(b, "app.vault.createBinary = window.realCreate;");
 await run(b, "plugin.engine.checkAll();");
 await waitUntil("once it can be written, 'Check everything again' brings it to B", async () => (await read(b, "Stuck.md")) === "x", 15_000);
 
+// Uploads that keep failing for a reason other than the connection: A says so in its status and with one notice.
+await run(a, `plugin.engine.server.putBlob = async () => { throw new Error("storage broke"); };`);
+for (const [i, text] of ["one", "two", "three"].entries()) {
+    await run(a, `await app.vault.create(arg, "${text}");`, `Unsent ${i}.md`);
+    await sleep(1500);
+}
+const failing = await run<{ state: string; reason?: string }>(a, "return plugin.status;");
+const failingNotice = await run<boolean>(a, `return plugin.logLines.some((line) => line.includes("synchronisation keeps failing (storage broke)"));`);
+const failingOk = failing.state === "failing" && failing.reason === "storage broke" && failingNotice;
+if (!failingOk) failures++;
+console.log(`${failingOk ? "PASS" : "FAIL"} A shows that uploads keep failing (status ${JSON.stringify(failing)}, notice: ${failingNotice})`);
+await run(a, "delete plugin.engine.server.putBlob;");
+await run(a, `await app.vault.create("Unsent 3.md", "four");`);
+await waitUntil("once uploads work again, the notes reach B", async () => (await read(b, "Unsent 0.md")) === "one" && (await read(b, "Unsent 3.md")) === "four", 10_000);
+const recovered = await run<string>(a, "return plugin.status.state;");
+if (recovered === "failing") failures++;
+console.log(`${recovered !== "failing" ? "PASS" : "FAIL"} A's status recovers (${recovered})`);
+
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);
 execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);

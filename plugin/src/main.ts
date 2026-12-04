@@ -340,6 +340,8 @@ export function statusText(status: Status): string {
             return `Synchronising ${status.pending}`;
         case "offline":
             return status.pending > 0 ? `Offline, ${status.pending} waiting` : "Offline";
+        case "failing":
+            return `Sync failing: ${status.reason}`;
         case "stopped":
             return status.reason === "Not set up." ? "Sync not set up" : `Sync stopped: ${status.reason}`;
     }
