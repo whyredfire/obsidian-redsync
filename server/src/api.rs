@@ -26,6 +26,7 @@ pub const VERSION: &str = match option_env!("REDSYNC_VERSION") {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/", get(health))
         .route("/health", get(health))
         .route("/v1/vaults", post(create_vault))
         .route("/v1/vaults/{vault}", get(get_vault_info))

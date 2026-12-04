@@ -114,8 +114,10 @@ fn op(path: &str, base: i64, blob: Option<&str>) -> CommitOp {
 #[tokio::test]
 async fn health_answers_ok() {
     let bench = bench().await;
-    let (status, body) = bench.call(Method::GET, "/health", None, None).await;
-    assert_eq!((status, body["status"].as_str()), (StatusCode::OK, Some("ok")));
+    for path in ["/health", "/"] {
+        let (status, body) = bench.call(Method::GET, path, None, None).await;
+        assert_eq!((status, body["status"].as_str()), (StatusCode::OK, Some("ok")));
+    }
 }
 
 #[tokio::test]
