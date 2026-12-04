@@ -25,6 +25,8 @@ const PARALLEL_UPLOADS = 6;
 
 /** Folders are synchronised as entries of their own, their path ending in "/", so empty ones reach other devices too. */
 const isFolder = (path: string) => path.endsWith("/");
+/** A file outside the vault that Obsidian has open ("file:/…"): never uploaded, and never written when it comes from elsewhere. */
+const isOutside = (path: string) => path.startsWith("file:");
 
 type Changes = Extract<ServerMessage, { type: "changes" }>;
 
@@ -346,6 +348,7 @@ export class SyncEngine {
 
     /** The commit for a changed path; null when the path matches the last sync. */
     private async prepare(path: string): Promise<Prepared | null> {
+        if (isOutside(path)) return null;
         // shortcut: forgotten when Obsidian restarts, so a refused file is offered once per start; have the server announce its limit if that costs too much.
         const stat = this.app.vault.getFileByPath(path)?.stat;
         if (stat && this.tooLarge.get(path) === stamp(stat)) return null;
@@ -427,6 +430,7 @@ export class SyncEngine {
 
     private async applyChange(change: Change): Promise<void> {
         const path = await this.pathOf(change.meta);
+        if (isOutside(path)) return;
         const entry = this.state.get(path);
         // Already past this version (learnt from a conflict answer or the listing): replaying it would undo newer changes.
         if (entry && change.version <= entry.version) return;
@@ -570,10 +574,11 @@ export class SyncEngine {
         const deletedHere: [string, FileEntry][] = [];
         const paths = await Promise.all(listing.files.map((file) => this.pathOf(file.meta)));
         // Files missing here (all of them on a new device) are downloaded a few ahead, as when catching up.
-        const missing = listing.files.filter((file, i) => file.blobId !== null && !isFolder(paths[i]) && !this.exists(paths[i]));
+        const missing = listing.files.filter((file, i) => file.blobId !== null && !isFolder(paths[i]) && !isOutside(paths[i]) && !this.exists(paths[i]));
         let next = 0;
         for (const [i, file] of listing.files.entries()) {
             const path = paths[i];
+            if (isOutside(path)) continue;
             if (file === missing[next]) {
                 this.prefetch(missing.slice(next, next + PARALLEL_UPLOADS).map((f) => f.blobId));
                 next++;

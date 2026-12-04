@@ -165,6 +165,31 @@ const skipped = await run<boolean>(b, `return plugin.logLines.some((line) => lin
 if (!skipped) failures++;
 console.log(`${skipped ? "PASS" : "FAIL"} B skips the lost note with a notice`);
 
+/** Commits `path` straight from A's engine, as another system (other names allowed) would; the content is an existing note's. */
+const plant = (path: string) =>
+    run<string>(
+        a,
+        `const engine = plugin.engine;
+        const op = { pathId: await engine.codec.pathId(arg), baseVersion: 0, blobId: engine.state.get("After lost.md").blobId, meta: await engine.codec.encodeMeta({ path: arg, mtime: Date.now(), size: 1 }) };
+        return (await engine.socket.commit([op]))[0].status;`,
+        path,
+    );
+
+// Files outside the vault that Obsidian opens are named "file:/…": A does not upload one, and B does not write over its own.
+compose("exec", "-T", "obsidian-a", "sh", "-c", "echo outside > /tmp/outside.md");
+compose("exec", "-T", "obsidian-b", "sh", "-c", "echo mine > /tmp/planted.md");
+await run(a, `const file = app.vault.getFileByPath("file:/tmp/outside.md"); window.outsideLeaf = app.workspace.getLeaf(true); await window.outsideLeaf.openFile(file); await app.vault.modify(file, "edited");`);
+const plantedOutside = await plant("file:/tmp/planted.md");
+await run(a, `await app.vault.create("After outside.md", "x");`);
+await waitUntil("a note after a file outside the vault reaches B", async () => (await read(b, "After outside.md")) === "x", LIMIT_MS);
+await sleep(2000);
+await run(a, "window.outsideLeaf.detach();");
+const outsideUploaded = await run<boolean>(a, `return [...plugin.engine.paths()].some((path) => path.startsWith("file:"));`);
+const outsideOnB = compose("exec", "-T", "obsidian-b", "cat", "/tmp/planted.md").trim();
+const outsideOk = plantedOutside === "ok" && !outsideUploaded && outsideOnB === "mine";
+if (!outsideOk) failures++;
+console.log(`${outsideOk ? "PASS" : "FAIL"} files outside the vault are neither uploaded nor written (${outsideUploaded ? "A uploaded it; " : ""}B's copy: ${outsideOnB})`);
+
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);
 execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
