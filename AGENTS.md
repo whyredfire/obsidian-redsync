@@ -31,9 +31,10 @@ cd server && cargo test                     # server tests; regenerates plugin/s
 cd testbench && docker compose up -d --build && bun install && bun run smoke
 cd testbench && bun run sync && bun run sync:encrypted && bun run drill
 cd testbench && bun run fuzz -- --seed 1 [--safe]   # random use of both devices; failures print the seed
+cd testbench && docker compose --profile parallel up -d && bun run all   # every suite, side by side on three pairs of devices
 cd testbench && docker compose exec server redsync-server user add <name>   # prints an invite code
 ```
 
 The server is configured by environment variables: `REDSYNC_DATA` (data folder), `REDSYNC_STORE` (`s3://bucket/prefix` with the standard `AWS_*` variables, or `file:///path`), `REDSYNC_CACHE_MAX`, `REDSYNC_MAX_FILE`, `REDSYNC_SNAPSHOT_HOURS`, `REDSYNC_LISTEN`, `REDSYNC_DEBUG` (detailed log, without paths). Fixed limits are in `server/src/config.rs`, with the oldest plug-in the server accepts (`OLDEST_PLUGIN`) and the version below which it asks devices to update (`DEPRECATED_BELOW`); raise them by hand.
 
-Device A: https://localhost:47381 (DevTools port 47391). Device B: https://localhost:47382 (DevTools port 47392). Server: http://localhost:47380.
+Device A: https://localhost:47381 (DevTools port 47391). Device B: https://localhost:47382 (DevTools port 47392). Server: http://localhost:47380. The `parallel` profile adds pairs 2 and 3 on ports 20 and 40 higher; scripts pick a pair with `LANE=2`.

@@ -45,6 +45,39 @@ services:
       - ./data/vault-b:/config/vault
       - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
 
+  # Two more pairs (lanes 2 and 3), so scripts/all.ts runs suites side by side: docker compose --profile parallel up -d.
+  # Lane n has the ports of lane 1 plus 20 × (n - 1).
+  obsidian-a2:
+    <<: *obsidian
+    profiles: [parallel]
+    ports: ["127.0.0.1:47401:3001", "127.0.0.1:47411:9223"]
+    volumes:
+      - obsidian-a2:/config
+      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+  obsidian-b2:
+    <<: *obsidian
+    profiles: [parallel]
+    ports: ["127.0.0.1:47402:3001", "127.0.0.1:47412:9223"]
+    volumes:
+      - obsidian-b2:/config
+      - ./data/vault-b2:/config/vault
+      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+  obsidian-a3:
+    <<: *obsidian
+    profiles: [parallel]
+    ports: ["127.0.0.1:47421:3001", "127.0.0.1:47431:9223"]
+    volumes:
+      - obsidian-a3:/config
+      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+  obsidian-b3:
+    <<: *obsidian
+    profiles: [parallel]
+    ports: ["127.0.0.1:47422:3001", "127.0.0.1:47432:9223"]
+    volumes:
+      - obsidian-b3:/config
+      - ./data/vault-b3:/config/vault
+      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+
 networks:
   sync: {}
 
@@ -52,3 +85,7 @@ volumes:
   server: {}
   obsidian-a: {}
   obsidian-b: {}
+  obsidian-a2: {}
+  obsidian-b2: {}
+  obsidian-a3: {}
+  obsidian-b3: {}

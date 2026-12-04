@@ -1,12 +1,17 @@
-// Shared helpers for driving the two test devices.
+// Shared helpers for driving a pair of test devices.
 import { execFileSync } from "node:child_process";
 import { chromium, type Page } from "playwright-core";
 
 // Published on unusual ports on the host, out of the way of other projects.
 export const SERVER = "http://127.0.0.1:47380";
-export const DEVTOOLS = { a: 47391, b: 47392 };
+/** Which pair of devices (compose.yaml): 1 unless LANE says otherwise, as scripts/all.ts does to run suites side by side. */
+export const LANE = Number(process.env.LANE ?? 1);
+const lane = LANE === 1 ? "" : String(LANE);
+export const DEVTOOLS = { a: 47391 + 20 * (LANE - 1), b: 47392 + 20 * (LANE - 1) };
+export const A_SERVICE = `obsidian-a${lane}`;
+export const B_SERVICE = `obsidian-b${lane}`;
 export const SERVER_FROM_DEVICES = "http://server:8080";
-export const B_CONTAINER = "redsync-testbench-obsidian-b-1";
+export const B_CONTAINER = `redsync-testbench-${B_SERVICE}-1`;
 export const SYNC_NETWORK = "redsync-testbench_sync";
 
 export const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { encoding: "utf8" });
@@ -14,11 +19,20 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 export const setOnline = (online: boolean) =>
     execFileSync("docker", ["network", online ? "connect" : "disconnect", SYNC_NETWORK, B_CONTAINER], { stdio: "pipe" });
 
+/** The device's vault window; a container that has just started gets a minute to open it. */
 export async function device(port: number): Promise<Page> {
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes("index.html"));
-    if (!page) throw new Error(`no vault window on port ${port}`);
-    return page;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+            const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes("index.html"));
+            if (page) return page;
+            await browser.close();
+        } catch (error) {
+            if (attempt >= 30) throw error;
+        }
+        if (attempt >= 30) throw new Error(`no vault window on port ${port}`);
+        await sleep(2000);
+    }
 }
 
 /** Runs `body` in Obsidian with `app` and the plug-in in scope. */
@@ -76,11 +90,15 @@ export async function resetDevices(pages: Page[]): Promise<void> {
         // Already connected.
     }
     for (const page of pages) {
+        // A new container asks once whether to trust the vault's plug-ins.
+        const trust = page.getByRole("button", { name: "Trust author and enable plugins" });
+        if (await trust.isVisible()) await trust.click();
         await run(
             page,
             `
             // Dialogues and notices left by an earlier run would cover what this run clicks.
             document.querySelectorAll(".modal-container, .notice").forEach((element) => element.remove());
+            if (!app.plugins.isEnabled()) await app.plugins.setEnable(true);
             app.saveLocalStorage("red-sync-settings", null);
             await app.plugins.disablePlugin("red-sync");
             await app.plugins.enablePlugin("red-sync");
@@ -92,7 +110,7 @@ export async function resetDevices(pages: Page[]): Promise<void> {
 
 /** A new user with an invite code. */
 export function newInvite(): string {
-    return compose("exec", "server", "redsync-server", "user", "add", `bench${Date.now()}`).match(/[0-9A-Z]{4}(-[0-9A-Z]{4}){3}/)![0];
+    return compose("exec", "server", "redsync-server", "user", "add", `bench${LANE}-${Date.now()}`).match(/[0-9A-Z]{4}(-[0-9A-Z]{4}){3}/)![0];
 }
 
 /** Creates an unencrypted vault for A and joins B to it through the API. */

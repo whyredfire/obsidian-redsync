@@ -3,7 +3,7 @@
 // plug-in's own dialogues with end-to-end encryption, and the server is checked to hold nothing readable.
 import { execFileSync } from "node:child_process";
 import type { Page } from "playwright-core";
-import { compose, connectThroughApi, device, DEVTOOLS, json, newInvite, read, resetDevices, run, SERVER, SERVER_FROM_DEVICES, sleep, synced } from "./bench.ts";
+import { A_SERVICE, B_SERVICE, compose, connectThroughApi, device, DEVTOOLS, json, newInvite, read, resetDevices, run, SERVER, SERVER_FROM_DEVICES, setOnline, sleep, synced } from "./bench.ts";
 
 const LIMIT_MS = 3000;
 const ENCRYPTED = process.argv.includes("--encrypted");
@@ -137,11 +137,11 @@ await run(b, "window.readingLeaf.detach();");
 
 // Offline: B loses the server, both keep working, B catches up when it returns.
 compose("exec", "-T", "server", "redsync-server", "user", "list"); // keeps the server warm
-execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+setOnline(false);
 await run(a, `await app.vault.create("from-a-while-b-offline.md", "A");`);
 await run(b, `await app.vault.create("from-b-while-offline.md", "B");`);
 await sleep(3000);
-execFileSync("docker", ["network", "connect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+setOnline(true);
 await waitUntil(
     "after B reconnects, each has the other's offline work",
     async () => (await read(b, "from-a-while-b-offline.md")) === "A" && (await read(a, "from-b-while-offline.md")) === "B",
@@ -150,7 +150,7 @@ await waitUntil(
 
 // A file the server has lost is skipped on B, and the changes after it still arrive.
 const entryOnA = (path: string) => run<string | null>(a, "return plugin.engine.state.get(arg)?.blobId ?? null;", path);
-execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+setOnline(false);
 await run(a, `await app.vault.create("Lost.md", "lost on the server");`);
 await waitUntil("A uploads a note the server will lose", async () => (await entryOnA("Lost.md")) !== null, LIMIT_MS);
 await run(a, `await app.vault.create("After lost.md", "x");`);
@@ -159,7 +159,7 @@ const vaultId = await run<string>(a, "return plugin.deviceSettings.vaultId;");
 const lost = (await entryOnA("Lost.md"))!;
 await sleep(1000);
 execFileSync("docker", ["run", "--rm", "-v", "redsync-testbench_server:/data", "alpine", "rm", "-f", `/data/blobs/${vaultId}/${lost.slice(0, 2)}/${lost}`, `/data/r2/vaults/${vaultId}/blobs/${lost}`]);
-execFileSync("docker", ["network", "connect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+setOnline(true);
 await waitUntil("a note after a lost one still reaches B", async () => (await read(b, "After lost.md")) === "x", 40_000);
 const skipped = await run<boolean>(b, `return plugin.logLines.some((line) => line.includes("Lost.md cannot be downloaded"));`);
 if (!skipped) failures++;
@@ -176,8 +176,8 @@ const plant = (path: string) =>
     );
 
 // Files outside the vault that Obsidian opens are named "file:/…": A does not upload one, and B does not write over its own.
-compose("exec", "-T", "obsidian-a", "sh", "-c", "echo outside > /tmp/outside.md");
-compose("exec", "-T", "obsidian-b", "sh", "-c", "echo mine > /tmp/planted.md");
+compose("exec", "-T", A_SERVICE, "sh", "-c", "echo outside > /tmp/outside.md");
+compose("exec", "-T", B_SERVICE, "sh", "-c", "echo mine > /tmp/planted.md");
 await run(a, `const file = app.vault.getFileByPath("file:/tmp/outside.md"); window.outsideLeaf = app.workspace.getLeaf(true); await window.outsideLeaf.openFile(file); await app.vault.modify(file, "edited");`);
 const plantedOutside = await plant("file:/tmp/planted.md");
 await run(a, `await app.vault.create("After outside.md", "x");`);
@@ -185,7 +185,7 @@ await waitUntil("a note after a file outside the vault reaches B", async () => (
 await sleep(2000);
 await run(a, "window.outsideLeaf.detach();");
 const outsideUploaded = await run<boolean>(a, `return [...plugin.engine.paths()].some((path) => path.startsWith("file:"));`);
-const outsideOnB = compose("exec", "-T", "obsidian-b", "cat", "/tmp/planted.md").trim();
+const outsideOnB = compose("exec", "-T", B_SERVICE, "cat", "/tmp/planted.md").trim();
 const outsideOk = plantedOutside === "ok" && !outsideUploaded && outsideOnB === "mine";
 if (!outsideOk) failures++;
 console.log(`${outsideOk ? "PASS" : "FAIL"} files outside the vault are neither uploaded nor written (${outsideUploaded ? "A uploaded it; " : ""}B's copy: ${outsideOnB})`);
@@ -209,7 +209,7 @@ console.log(`${badOk ? "PASS" : "FAIL"} B skips a name it refuses with a notice 
 
 // A file B keeps failing to write: B backs off rather than reconnecting at full speed, then skips the file with a
 // notice so the changes after it arrive; 'Check everything again' brings it once it can be written.
-await run(b, `window.realCreate = app.vault.createBinary; app.vault.createBinary = async function (path, ...rest) { if (path === "Stuck.md") throw new Error("disk full"); return window.realCreate.call(this, path, ...rest); };`);
+await run(b, `const real = Object.getPrototypeOf(app.vault).createBinary; app.vault.createBinary = async function (path, ...rest) { if (path === "Stuck.md") throw new Error("disk full"); return real.call(this, path, ...rest); };`);
 const connectsBefore = await run<number>(b, `return plugin.logLines.filter((line) => line.includes("Connecting.")).length;`);
 await run(a, `await app.vault.create("Stuck.md", "x");`);
 await sleep(500);
@@ -226,7 +226,7 @@ const compared = () => run<number>(b, `return plugin.logLines.filter((line) => l
 const [skipsBefore, comparedBefore] = [await skips(), await compared()];
 await run(b, "plugin.engine.checkAll();");
 await waitUntil("'Check everything again' skips a file that still cannot be written and finishes", async () => (await skips()) > skipsBefore && (await compared()) > comparedBefore, LIMIT_MS);
-await run(b, "app.vault.createBinary = window.realCreate;");
+await run(b, "delete app.vault.createBinary;");
 await run(b, "plugin.engine.checkAll();");
 await waitUntil("once it can be written, 'Check everything again' brings it to B", async () => (await read(b, "Stuck.md")) === "x", 15_000);
 
@@ -250,15 +250,15 @@ console.log(`${recovered !== "failing" ? "PASS" : "FAIL"} A's status recovers ($
 
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);
-execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+setOnline(false);
 for (const [i, text] of ["one", "two", "three"].entries()) {
     await run(a, `const f = app.vault.getFileByPath("Thinned.md"); f ? await app.vault.modify(f, arg) : await app.vault.create("Thinned.md", arg);`, text);
     await waitUntil(`A uploads version ${i + 1} of a note`, async () => (await versionOnA("Thinned.md")) === i + 1, LIMIT_MS);
 }
 const thinnedPath = await run<string>(a, "return await plugin.engine.codec.pathId(arg);", "Thinned.md");
 const thin = `DELETE FROM versions WHERE vault_id = '${vaultId}' AND path_id = '${thinnedPath}' AND version < 3`;
-execFileSync("docker", ["run", "--rm", "-v", "redsync-testbench_server:/data", "alpine", "sh", "-c", 'apk add -q sqlite > /dev/null && sqlite3 /data/redsync.db "$0"', thin]);
-execFileSync("docker", ["network", "connect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
+execFileSync("docker", ["run", "--rm", "-v", "redsync-testbench_server:/data", "alpine", "sh", "-c", 'apk add -q sqlite > /dev/null && sqlite3 -cmd ".timeout 10000" /data/redsync.db "$0"', thin]);
+setOnline(true);
 await waitUntil("after its history was thinned, the note's last version reaches B", async () => (await read(b, "Thinned.md")) === "three", 40_000);
 
 // Folders: an empty one, created, renamed, and deleted on A; and one deleted with a note in it.
