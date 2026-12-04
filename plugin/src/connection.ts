@@ -156,6 +156,11 @@ export class Socket {
         this.later();
     }
 
+    /** Tells the server which changes this device has applied now, rather than at the next ping. */
+    reportApplied(): void {
+        if (this.connected && this.ws) this.ping(this.ws);
+    }
+
     /** Closes and reconnects at once, e.g. after a reconciliation. */
     restart(): void {
         if (this.stopped) return;
@@ -243,7 +248,7 @@ export class Socket {
 
     private ping(ws: WebSocket): void {
         window.clearTimeout(this.pongTimer);
-        this.send(ws, { type: "ping" });
+        this.send(ws, { type: "ping", seq: this.cursor().seq });
         this.pongTimer = window.setTimeout(() => {
             this.handlers.debug(`No answer to a ping within ${PONG_WITHIN_MS / 1000} s: reconnecting.`);
             this.restart();

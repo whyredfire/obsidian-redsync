@@ -121,6 +121,58 @@ async fn health_answers_ok() {
 }
 
 #[tokio::test]
+async fn devices_list_how_far_behind_they_are() {
+    let bench = bench().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = bench.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let laptop = bench.new_vault("me").await;
+    let phone = bench.join(&laptop, "Phone").await;
+
+    let mut a = connect(&address, &laptop, None, 0).await;
+    next(&mut a).await.unwrap();
+    bench.put_blob(&laptop, "a", b"hello").await;
+    let commit = ClientMessage::Commit { req: "r1".into(), ops: vec![op("one.md", 0, Some("a")), op("two.md", 0, Some("a"))] };
+    a.send(Message::Text(serde_json::to_string(&commit).unwrap().into())).await.unwrap();
+    while !matches!(next(&mut a).await, Ok(ServerMessage::Result { .. })) {}
+
+    // The phone was sent both changes but applied only the first.
+    let mut b = connect_as(&address, &phone, None, 0, config::REPORTS_APPLIED_FROM).await;
+    next(&mut b).await.unwrap();
+    b.send(Message::Text(serde_json::to_string(&ClientMessage::Ping { seq: Some(1) }).unwrap().into())).await.unwrap();
+    while next(&mut b).await != Ok(ServerMessage::Pong) {}
+    let behind = |devices: &Value, id: &str| devices.as_array().unwrap().iter().find(|d| d["id"] == id).unwrap()["behind"].as_i64().unwrap();
+    let uri = format!("/v1/vaults/{}/devices", laptop.vault.id);
+    let (_, devices) = bench.call(Method::GET, &uri, Some(&laptop.token), None).await;
+    assert_eq!(behind(&devices, &phone.device_id), 0, "a change younger than a minute is still on its way");
+
+    bench.state.db.call(|c| c.execute("UPDATE versions SET created_at = created_at - 120000", [])).await.unwrap();
+    let (_, devices) = bench.call(Method::GET, &uri, Some(&laptop.token), None).await;
+    assert_eq!((behind(&devices, &phone.device_id), behind(&devices, &laptop.device_id)), (1, 0));
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (_, devices) = bench.call(Method::GET, &uri, Some(&laptop.token), None).await;
+    assert_eq!(behind(&devices, &phone.device_id), 1, "disconnecting keeps what the phone applied, not what it was sent");
+
+    // Failing straight after connecting, before any ping: what its hello said stays.
+    let mut b = connect_as(&address, &phone, Some(&laptop.vault.epoch), 0, config::REPORTS_APPLIED_FROM).await;
+    while !matches!(next(&mut b).await, Ok(ServerMessage::Changes { up_to: 2, .. })) {}
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (_, devices) = bench.call(Method::GET, &uri, Some(&laptop.token), None).await;
+    assert_eq!(behind(&devices, &phone.device_id), 2, "a device failing in a loop shows as behind");
+
+    // Plug-ins that do not report are taken to have applied what they were sent.
+    let mut b = connect(&address, &phone, Some(&laptop.vault.epoch), 0).await;
+    while !matches!(next(&mut b).await, Ok(ServerMessage::Changes { up_to: 2, .. })) {}
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (_, devices) = bench.call(Method::GET, &uri, Some(&laptop.token), None).await;
+    assert_eq!(behind(&devices, &phone.device_id), 0);
+}
+
+#[tokio::test]
 async fn plug_ins_older_than_supported_are_refused_and_0_2_0_is_assumed_when_unsent() {
     let bench = bench().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -235,6 +287,10 @@ async fn commits_follow_the_rules() {
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn connect(address: &str, device: &Joined, epoch: Option<&str>, since: i64) -> Socket {
+    connect_as(address, device, epoch, since, config::OLDEST_PLUGIN).await
+}
+
+async fn connect_as(address: &str, device: &Joined, epoch: Option<&str>, since: i64, plugin: &str) -> Socket {
     let (mut socket, _) = connect_async(format!("ws://{address}/v1/ws")).await.unwrap();
     let hello = ClientMessage::Hello {
         vault: device.vault.id.clone(),
@@ -242,7 +298,7 @@ async fn connect(address: &str, device: &Joined, epoch: Option<&str>, since: i64
         epoch: epoch.map(Into::into),
         since,
         protocol: PROTOCOL_VERSION,
-        plugin: config::OLDEST_PLUGIN.into(),
+        plugin: plugin.into(),
     };
     socket.send(Message::Text(serde_json::to_string(&hello).unwrap().into())).await.unwrap();
     socket
@@ -288,8 +344,10 @@ async fn devices_see_each_others_changes_live_and_after_reconnecting() {
     assert!(laptop_saw.iter().any(|m| matches!(m, ServerMessage::Result { req, .. } if req == "r1")));
     assert!(laptop_saw.iter().any(|m| matches!(m, ServerMessage::Changes { up_to: 1, .. })), "its own change comes back too");
 
-    a.send(Message::Text(serde_json::to_string(&ClientMessage::Ping).unwrap().into())).await.unwrap();
+    a.send(Message::Text(serde_json::to_string(&ClientMessage::Ping { seq: Some(1) }).unwrap().into())).await.unwrap();
     assert_eq!(next(&mut a).await, Ok(ServerMessage::Pong));
+    a.send(Message::Text(json!({ "type": "ping" }).to_string().into())).await.unwrap();
+    assert_eq!(next(&mut a).await, Ok(ServerMessage::Pong), "plug-ins before 0.2.2 send no seq");
 
     // Reconnecting from the start replays the log; another epoch means reconcile.
     let mut again = connect(&address, &phone, Some(&epoch), 0).await;

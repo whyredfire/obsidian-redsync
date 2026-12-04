@@ -107,7 +107,12 @@ export class RedSyncSettingTab extends PluginSettingTab {
                 emptyState: this.devices ? "No devices." : "Loading…",
                 items: (this.devices ?? []).map((device) => ({
                     name: device.thisDevice ? `${device.name} (this device)` : device.name,
-                    desc: device.thisDevice ? "Connected" : ago(device.lastSeen),
+                    desc: [
+                        device.thisDevice ? "Connected" : ago(device.lastSeen),
+                        device.behind > 0 ? `${device.behind} ${device.behind === 1 ? "change" : "changes"} from other devices not received yet` : "",
+                    ]
+                        .filter(Boolean)
+                        .join(", "),
                 })),
                 onDelete: (index) => {
                     const device = this.devices?.[index];

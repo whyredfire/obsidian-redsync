@@ -12,4 +12,8 @@ epoch: string | null, since: number, protocol: number,
 /**
  * The plug-in's version; 0.2.0, the one release speaking protocol 3 that does not send it, is assumed.
  */
-plugin: string, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping" };
+plugin: string, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping", 
+/**
+ * The last change the device has applied; plug-ins before 0.2.2 send none.
+ */
+seq: number | null, };

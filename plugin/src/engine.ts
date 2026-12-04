@@ -449,7 +449,10 @@ export class SyncEngine {
         } finally {
             this.prefetched.clear();
             // Saved once per batch: re-applying a change after a crash finds the file already up to date.
-            if (applied > this.state.cursor.seq) await this.state.setCursor({ epoch: this.epoch, seq: applied });
+            if (applied > this.state.cursor.seq) {
+                await this.state.setCursor({ epoch: this.epoch, seq: applied });
+                this.socket.reportApplied();
+            }
         }
     }
 

@@ -56,7 +56,6 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
         tracing::warn!("device refused: plug-in {plugin}, the oldest this server works with is {}", config::OLDEST_PLUGIN);
         return close(&mut sender, CLOSE_UNSUPPORTED, "unsupported plug-in version").await;
     }
-    let deprecated = config::release(&plugin) < config::release(config::DEPRECATED_BELOW);
     let auth = match api::authenticate(&state, &token).await? {
         Some(auth) if auth.vault_id == vault => auth,
         _ => {
@@ -64,9 +63,9 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
             return close(&mut sender, CLOSE_UNAUTHORIZED, "unauthorized").await;
         }
     };
-    let device_id = auth.device_id;
+    let device_id = auth.device_id.clone();
     tracing::info!("device {device_id} (plug-in {plugin}) connected to vault {vault} from seq {since}");
-    let result = connected(&state, sender, receiver, &vault, &device_id, epoch, since, deprecated).await;
+    let result = connected(&state, sender, receiver, auth, epoch, since, &plugin).await;
     tracing::info!("device {device_id} disconnected{}", result.as_ref().err().map(|e| format!(": {e:#}")).unwrap_or_default());
     result
 }
@@ -75,13 +74,13 @@ async fn connected(
     state: &AppState,
     mut sender: Sender,
     mut receiver: futures_util::stream::SplitStream<WebSocket>,
-    vault: &str,
-    device_id: &str,
+    api::Auth { vault_id: vault, device_id }: api::Auth,
     epoch: Option<String>,
     since: i64,
-    deprecated: bool,
+    plugin: &str,
 ) -> Result<()> {
-    let (vault, device_id) = (vault.to_owned(), device_id.to_owned());
+    let deprecated = config::release(plugin) < config::release(config::DEPRECATED_BELOW);
+    let reports = config::release(plugin) >= config::release(config::REPORTS_APPLIED_FROM);
 
     // Subscribe before reading the log, so no change falls between the two.
     let mut events = state.subscribe(&vault);
@@ -106,9 +105,13 @@ async fn connected(
     cursor = backfill(state, &mut sender, &vault, &device_id, cursor).await?;
 
     let outcome = live(state, &mut sender, &mut receiver, &mut events, &vault, &device_id, &mut cursor).await;
-    // Thinning the history keeps the versions a device last saw (sync::thin_history).
-    let (device, seq) = (device_id.clone(), cursor);
-    state.db.call(move |c| c.execute("UPDATE devices SET cursor_seq = ?1 WHERE id = ?2", params![seq, device])).await?;
+    // Thinning the history keeps the versions a device last saw (sync::thin_history), and the devices list counts
+    // what it has not: the last change it applied. Plug-ins that report it (in their hello and pings) have stored it
+    // already, also when they fail straight after connecting; older ones are taken to have applied what they were sent.
+    if !reports {
+        let device = device_id.clone();
+        state.db.call(move |c| c.execute("UPDATE devices SET cursor_seq = ?1 WHERE id = ?2", params![cursor, device])).await?;
+    }
     outcome
 }
 
@@ -122,6 +125,7 @@ async fn live(
     device_id: &str,
     cursor: &mut i64,
 ) -> Result<()> {
+    let mut applied = None;
     let mut ping = tokio::time::interval(Duration::from_secs(30));
     ping.tick().await;
     loop {
@@ -150,7 +154,14 @@ async fn live(
                         }
                         send(sender, &ServerMessage::Result { req, results }).await?;
                     }
-                    ClientMessage::Ping => send(sender, &ServerMessage::Pong).await?,
+                    ClientMessage::Ping { seq } => {
+                        if seq.is_some() && seq != applied {
+                            applied = seq;
+                            let device = device_id.to_owned();
+                            state.db.call(move |c| c.execute("UPDATE devices SET last_seen = ?1, cursor_seq = ?2 WHERE id = ?3", params![now_ms(), seq, device])).await?;
+                        }
+                        send(sender, &ServerMessage::Pong).await?;
+                    }
                     ClientMessage::Hello { .. } => bail!("hello sent twice"),
                 },
                 Some(Ok(Message::Close(_))) | None => return Ok(()),

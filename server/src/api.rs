@@ -305,8 +305,14 @@ async fn list_devices(State(state): State<AppState>, auth: Auth, Path(vault): Pa
     let devices = state
         .db
         .call(move |c| {
-            c.prepare("SELECT id, name, created_at, last_seen FROM devices WHERE vault_id = ?1 AND revoked = 0 ORDER BY created_at")?
-                .query_map([&vault], |r| {
+            // Devices report what they applied every 20 s, so younger changes are still on their way.
+            let settled = now_ms() - 60_000;
+            c.prepare(
+                "SELECT id, name, created_at, last_seen,
+                   (SELECT COUNT(*) FROM versions v WHERE v.vault_id = d.vault_id AND v.seq > d.cursor_seq AND v.device_id != d.id AND v.created_at < ?2)
+                 FROM devices d WHERE vault_id = ?1 AND revoked = 0 ORDER BY created_at",
+            )?
+            .query_map(params![&vault, settled], |r| {
                     let id: String = r.get(0)?;
                     Ok(DeviceInfo {
                         this_device: id == auth.device_id,
@@ -314,6 +320,7 @@ async fn list_devices(State(state): State<AppState>, auth: Auth, Path(vault): Pa
                         name: r.get(1)?,
                         created_at: r.get(2)?,
                         last_seen: r.get(3)?,
+                        behind: r.get(4)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()

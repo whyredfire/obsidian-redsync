@@ -34,6 +34,9 @@ pub const OLDEST_PLUGIN: &str = "0.2.0";
 /// Older plug-ins still sync but are told to update. Raise it a release or more before OLDEST_PLUGIN.
 pub const DEPRECATED_BELOW: &str = "0.2.0";
 
+/// Plug-ins from this version on report which changes they have applied (in Ping).
+pub const REPORTS_APPLIED_FROM: &str = "0.2.2";
+
 /// Major, minor, and patch of a version such as "0.2.1-debug.3"; a part that does not parse counts as 0.
 pub fn release(version: &str) -> [u32; 3] {
     let mut parts = version.split(['.', '-']).map(|part| part.parse().unwrap_or(0));

@@ -33,7 +33,12 @@ pub enum ClientMessage {
         ops: Vec<CommitOp>,
     },
     /// Browsers cannot see WebSocket pings, so devices check the connection with this; answered by Pong.
-    Ping,
+    Ping {
+        /// The last change the device has applied; plug-ins before 0.2.2 send none.
+        #[serde(default)]
+        #[ts(type = "number | null")]
+        seq: Option<i64>,
+    },
 }
 
 /// A message from the server over the WebSocket.
@@ -201,6 +206,9 @@ pub struct DeviceInfo {
     #[ts(type = "number | null")]
     pub last_seen: Option<i64>,
     pub this_device: bool,
+    /// Changes from the other devices, older than a minute, that this one has not applied yet.
+    #[ts(type = "number")]
+    pub behind: i64,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
