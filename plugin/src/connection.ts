@@ -140,6 +140,15 @@ export class Socket {
         else this.restart();
     }
 
+    /** Closes and reconnects after the back-off, e.g. when changes failed to apply: a failure that repeats must not loop. */
+    retry(): void {
+        if (this.stopped) return;
+        window.clearTimeout(this.retryTimer);
+        this.drop();
+        this.handlers.debug(`Trying again in ${this.retryMs / 1000} s.`);
+        this.later();
+    }
+
     /** Closes and reconnects at once, e.g. after a reconciliation. */
     restart(): void {
         if (this.stopped) return;
@@ -190,10 +199,13 @@ export class Socket {
                 this.pending.delete(message.req);
                 return;
             }
-            if (message.type === "pong") return;
+            if (message.type === "pong") {
+                // Only a connection that lasted resets the back-off: one that fails just after connecting keeps backing off.
+                this.retryMs = 1000;
+                return;
+            }
             if (message.type === "welcome") {
                 this.connected = true;
-                this.retryMs = 1000;
                 this.startPinging(ws);
             }
             this.handlers.message(message);
@@ -206,9 +218,13 @@ export class Socket {
             if (event.code === 4000 || event.code === 4001 || event.code === 4003) this.stopped = true;
             this.handlers.debug(`Connection closed (code ${event.code})${this.stopped ? "." : `: trying again in ${this.retryMs / 1000} s.`}`);
             if (this.stopped) return;
-            this.retryTimer = window.setTimeout(() => this.open(), this.retryMs);
-            this.retryMs = Math.min(this.retryMs * 2, 30_000);
+            this.later();
         };
+    }
+
+    private later(): void {
+        this.retryTimer = window.setTimeout(() => this.open(), this.retryMs);
+        this.retryMs = Math.min(this.retryMs * 2, 30_000);
     }
 
     /** Browsers cannot see WebSocket pings, so a silently dead connection is found with our own. */

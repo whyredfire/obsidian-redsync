@@ -418,8 +418,8 @@ export class SyncEngine {
             }
             if (todo.length > 0) this.hooks.debug(`Applied ${todo.length} of ${changes.length} changes, up to ${applied} (${Date.now() - started} ms).`);
         } catch (error) {
-            this.hooks.debug(`Applying changes failed at ${applied}: reconnecting.`);
-            this.socket.restart();
+            this.hooks.debug(`Applying changes failed at ${applied}.`);
+            this.socket.retry();
             throw error;
         } finally {
             this.prefetched.clear();

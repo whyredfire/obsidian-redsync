@@ -207,6 +207,18 @@ const badOk = plantedName === "ok" && plantedFolder === "ok" && badNotice && fol
 if (!badOk) failures++;
 console.log(`${badOk ? "PASS" : "FAIL"} B skips a name it refuses with a notice and deletes nothing (notice: ${badNotice}, folder kept: ${folderKept})`);
 
+// A change B keeps failing to apply holds up the rest, but B backs off rather than reconnecting at full speed.
+await run(b, `window.realCreate = app.vault.createBinary; app.vault.createBinary = async () => { throw new Error("disk full"); };`);
+const connectsBefore = await run<number>(b, `return plugin.logLines.filter((line) => line.includes("Connecting.")).length;`);
+await run(a, `await app.vault.create("Stuck.md", "x");`);
+await sleep(10_000);
+const reconnects = (await run<number>(b, `return plugin.logLines.filter((line) => line.includes("Connecting.")).length;`)) - connectsBefore;
+await run(b, "app.vault.createBinary = window.realCreate;");
+const backedOff = reconnects > 0 && reconnects <= 5;
+if (!backedOff) failures++;
+console.log(`${backedOff ? "PASS" : "FAIL"} B backs off while a change fails (${reconnects} reconnections in 10 s)`);
+await waitUntil("once it can be written, the note reaches B", async () => (await read(b, "Stuck.md")) === "x", 20_000);
+
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);
 execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
