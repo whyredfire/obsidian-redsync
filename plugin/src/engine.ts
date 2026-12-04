@@ -430,7 +430,8 @@ export class SyncEngine {
 
     private async applyChange(change: Change): Promise<void> {
         const path = await this.pathOf(change.meta);
-        if (isOutside(path)) return;
+        // A name this device cannot hold was never here, so its deletion has nothing to do.
+        if (isOutside(path) || (change.blobId === null && !this.canHold(path))) return;
         const entry = this.state.get(path);
         // Already past this version (learnt from a conflict answer or the listing): replaying it would undo newer changes.
         if (entry && change.version <= entry.version) return;
@@ -449,10 +450,15 @@ export class SyncEngine {
     }
 
     /**
-     * A file the server cannot send (lost, or over a limit lowered since it was stored) is skipped with a notice
-     * rather than holding up every change after it; 'Check everything again' tries it again.
+     * A file this device cannot hold (a name its system refuses) or the server cannot send (lost, or over a limit
+     * lowered since it was stored) is skipped with a notice rather than holding up every change after it; 'Check
+     * everything again' tries it again.
      */
     private async unlessUnavailable(path: string, work: () => Promise<void>): Promise<void> {
+        if (!this.canHold(path)) {
+            this.hooks.notice(`Red Sync: ${named(path)} has a name this device cannot use, so it was skipped. Rename it on the device it came from.`);
+            return;
+        }
         try {
             await work();
         } catch (error) {
@@ -637,6 +643,16 @@ export class SyncEngine {
         const decoded: Meta = await this.codec.decodeMeta(meta);
         const path = normalizePath(decoded.path.normalize("NFC"));
         return isFolder(decoded.path) ? `${path}/` : path;
+    }
+
+    /** Whether Obsidian here accepts the name: Android and Windows refuse characters such as "?" that a Mac allows. */
+    private canHold(path: string): boolean {
+        try {
+            (this.app.vault as unknown as { checkPath?(path: string): void }).checkPath?.(isFolder(path) ? path.slice(0, -1) : path);
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     private exists(path: string): boolean {

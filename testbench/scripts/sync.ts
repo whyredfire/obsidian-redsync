@@ -190,6 +190,23 @@ const outsideOk = plantedOutside === "ok" && !outsideUploaded && outsideOnB === 
 if (!outsideOk) failures++;
 console.log(`${outsideOk ? "PASS" : "FAIL"} files outside the vault are neither uploaded nor written (${outsideUploaded ? "A uploaded it; " : ""}B's copy: ${outsideOnB})`);
 
+// A name B's system refuses (":" on Linux, as "?" on Android) is skipped with a notice, and the changes after it still
+// arrive; B's next comparison with the server does not take the skipped folder for one deleted on B.
+const plantedName = await plant("Bad: folder/note.md");
+const plantedFolder = await plant("Bad: folder/");
+await run(a, `await app.vault.create("After bad name.md", "x");`);
+await waitUntil("a note after one with a name B refuses reaches B", async () => (await read(b, "After bad name.md")) === "x", LIMIT_MS);
+await run(b, "plugin.engine.checkAll();");
+await sleep(LIMIT_MS);
+const badNotice = await run<boolean>(b, `return plugin.logLines.some((line) => line.includes("Bad: folder/note.md has a name this device cannot use"));`);
+const folderKept = await run<boolean>(
+    a,
+    `const id = await plugin.engine.codec.pathId("Bad: folder/"); return (await plugin.engine.server.listing()).files.some((f) => f.pathId === id && f.blobId !== null);`,
+);
+const badOk = plantedName === "ok" && plantedFolder === "ok" && badNotice && folderKept;
+if (!badOk) failures++;
+console.log(`${badOk ? "PASS" : "FAIL"} B skips a name it refuses with a notice and deletes nothing (notice: ${badNotice}, folder kept: ${folderKept})`);
+
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);
 execFileSync("docker", ["network", "disconnect", "redsync-testbench_sync", "redsync-testbench-obsidian-b-1"]);
