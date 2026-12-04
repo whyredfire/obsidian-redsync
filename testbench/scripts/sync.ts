@@ -207,17 +207,28 @@ const badOk = plantedName === "ok" && plantedFolder === "ok" && badNotice && fol
 if (!badOk) failures++;
 console.log(`${badOk ? "PASS" : "FAIL"} B skips a name it refuses with a notice and deletes nothing (notice: ${badNotice}, folder kept: ${folderKept})`);
 
-// A change B keeps failing to apply holds up the rest, but B backs off rather than reconnecting at full speed.
-await run(b, `window.realCreate = app.vault.createBinary; app.vault.createBinary = async () => { throw new Error("disk full"); };`);
+// A file B keeps failing to write: B backs off rather than reconnecting at full speed, then skips the file with a
+// notice so the changes after it arrive; 'Check everything again' brings it once it can be written.
+await run(b, `window.realCreate = app.vault.createBinary; app.vault.createBinary = async function (path, ...rest) { if (path === "Stuck.md") throw new Error("disk full"); return window.realCreate.call(this, path, ...rest); };`);
 const connectsBefore = await run<number>(b, `return plugin.logLines.filter((line) => line.includes("Connecting.")).length;`);
 await run(a, `await app.vault.create("Stuck.md", "x");`);
-await sleep(10_000);
+await sleep(500);
+await run(a, `await app.vault.create("After stuck.md", "x");`);
+await waitUntil("a note after one B cannot write reaches B", async () => (await read(b, "After stuck.md")) === "x", 15_000);
 const reconnects = (await run<number>(b, `return plugin.logLines.filter((line) => line.includes("Connecting.")).length;`)) - connectsBefore;
-await run(b, "app.vault.createBinary = window.realCreate;");
-const backedOff = reconnects > 0 && reconnects <= 5;
+const stuckSkipped = await run<boolean>(b, `return plugin.logLines.some((line) => line.includes("Stuck.md could not be written on this device (disk full)"));`);
+const backedOff = reconnects > 0 && reconnects <= 4 && stuckSkipped;
 if (!backedOff) failures++;
-console.log(`${backedOff ? "PASS" : "FAIL"} B backs off while a change fails (${reconnects} reconnections in 10 s)`);
-await waitUntil("once it can be written, the note reaches B", async () => (await read(b, "Stuck.md")) === "x", 20_000);
+console.log(`${backedOff ? "PASS" : "FAIL"} B backs off, then skips the file it cannot write with a notice (${reconnects} reconnections, notice: ${stuckSkipped})`);
+// 'Check everything again' while it still cannot be written: skipped at once, and the comparison finishes.
+const skips = () => run<number>(b, `return plugin.logLines.filter((line) => line.includes("Stuck.md could not be written")).length;`);
+const compared = () => run<number>(b, `return plugin.logLines.filter((line) => line.includes("Compared ")).length;`);
+const [skipsBefore, comparedBefore] = [await skips(), await compared()];
+await run(b, "plugin.engine.checkAll();");
+await waitUntil("'Check everything again' skips a file that still cannot be written and finishes", async () => (await skips()) > skipsBefore && (await compared()) > comparedBefore, LIMIT_MS);
+await run(b, "app.vault.createBinary = window.realCreate;");
+await run(b, "plugin.engine.checkAll();");
+await waitUntil("once it can be written, 'Check everything again' brings it to B", async () => (await read(b, "Stuck.md")) === "x", 15_000);
 
 // The server thins out history while B is away, so the change log skips seqs: B still catches up.
 const versionOnA = (path: string) => run<number>(a, "return plugin.engine.state.get(arg)?.version ?? 0;", path);

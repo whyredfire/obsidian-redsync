@@ -82,14 +82,19 @@ export class Server {
     }
 
     private async request(method: string, path: string, body?: ArrayBuffer) {
-        const response = await requestUrl({
-            url: `${this.account.serverUrl.replace(/\/+$/, "")}/v1/vaults/${this.account.vaultId}${path}`,
-            method,
-            headers: { Authorization: `Bearer ${this.account.token}` },
-            body,
-            contentType: body ? "application/octet-stream" : undefined,
-            throw: false,
-        });
+        let response;
+        try {
+            response = await requestUrl({
+                url: `${this.account.serverUrl.replace(/\/+$/, "")}/v1/vaults/${this.account.vaultId}${path}`,
+                method,
+                headers: { Authorization: `Bearer ${this.account.token}` },
+                body,
+                contentType: body ? "application/octet-stream" : undefined,
+                throw: false,
+            });
+        } catch (error) {
+            throw new ServerError(0, "unreachable", `The server cannot be reached (${String(error)}).`);
+        }
         if (response.status >= 400) throw errorOf(response.status, response);
         return response;
     }
@@ -161,13 +166,13 @@ export class Socket {
 
     commit(ops: CommitOp[]): Promise<CommitResult[]> {
         const ws = this.ws;
-        if (!this.connected || !ws) return Promise.reject(new Error("not connected"));
+        if (!this.connected || !ws) return Promise.reject(new ServerError(0, "unreachable", "not connected"));
         const req = crypto.randomUUID();
         return new Promise((resolve, reject) => {
             const timer = window.setTimeout(() => {
                 this.pending.delete(req);
                 this.handlers.debug(`No answer to a commit within ${COMMIT_TIMEOUT_MS / 1000} s: reconnecting.`);
-                reject(new Error("no answer to a commit"));
+                reject(new ServerError(0, "unreachable", "no answer to a commit"));
                 this.restart();
             }, COMMIT_TIMEOUT_MS);
             this.pending.set(req, {
@@ -251,7 +256,7 @@ export class Socket {
         const ws = this.ws;
         this.ws = undefined;
         this.connected = false;
-        for (const { reject } of this.pending.values()) reject(new Error("disconnected"));
+        for (const { reject } of this.pending.values()) reject(new ServerError(0, "unreachable", "disconnected"));
         this.pending.clear();
         if (ws) {
             ws.onclose = null;

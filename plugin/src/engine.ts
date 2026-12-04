@@ -22,6 +22,8 @@ const MASS_DELETION_SHARE = 0.25;
 /** Paths per commit, and uploads at once, so a first sync of thousands of files is not one round trip per file. */
 const BATCH = 50;
 const PARALLEL_UPLOADS = 6;
+/** A file that fails this many times in a row is skipped. */
+const FAILURES_ALLOWED = 3;
 
 /** Folders are synchronised as entries of their own, their path ending in "/", so empty ones reach other devices too. */
 const isFolder = (path: string) => path.endsWith("/");
@@ -89,6 +91,8 @@ export class SyncEngine {
     /** The notice that storage on the server is full was shown; once per start is enough. */
     private storageFullSaid = false;
     private deprecatedSaid = false;
+    /** Failures in a row of writing a file here. */
+    private fileFailures = new Map<string, number>();
     /** The server speaks another protocol version: stopped until one of them is updated. */
     private unsupported = false;
     /** The state last reported, to record changes of it. */
@@ -455,19 +459,29 @@ export class SyncEngine {
     }
 
     /**
-     * A file this device cannot hold (a name its system refuses) or the server cannot send (lost, or over a limit
-     * lowered since it was stored) is skipped with a notice rather than holding up every change after it; 'Check
-     * everything again' tries it again.
+     * A file this device cannot hold (a name its system refuses, or a write that keeps failing) or the server cannot
+     * send (lost, or over a limit lowered since it was stored) is skipped with a notice rather than holding up every
+     * change after it; 'Check everything again' tries it again.
      */
-    private async unlessUnavailable(path: string, work: () => Promise<void>): Promise<void> {
+    private async unlessUnavailable(path: string, work: () => Promise<void>, attempts = FAILURES_ALLOWED): Promise<void> {
         if (!this.canHold(path)) {
             this.hooks.notice(`Red Sync: ${named(path)} has a name this device cannot use, so it was skipped. Rename it on the device it came from.`);
             return;
         }
         try {
             await work();
+            this.fileFailures.delete(path);
         } catch (error) {
-            if (!(error instanceof ServerError && (error.status === 404 || error.status === 413))) throw error;
+            if (!(error instanceof ServerError)) {
+                const failures = (this.fileFailures.get(path) ?? 0) + 1;
+                this.fileFailures.set(path, failures);
+                if (failures < attempts) throw error;
+                this.fileFailures.delete(path);
+                this.hooks.notice(`Red Sync: ${named(path)} could not be written on this device (${error instanceof Error ? error.message : String(error)}), so it was skipped. To try again, select 'Check everything again' in Red Sync's settings.`);
+                return;
+            }
+            // Other answers from the server, and a lost connection, are tried again after reconnecting.
+            if (error.status !== 404 && error.status !== 413) throw error;
             this.hooks.notice(`Red Sync: ${named(path)} cannot be downloaded from the server (${error.message}), so it was skipped. To try again, select 'Check everything again' in Red Sync's settings.`);
         }
     }
@@ -476,13 +490,14 @@ export class SyncEngine {
     private async takeRemote(path: string, remote: Remote, local: Local | null): Promise<void> {
         if (isFolder(path)) {
             const folder = this.app.vault.getFolderByPath(path.slice(0, -1));
-            await this.remember(path, remote.version, remote.blobId);
             // A folder deleted elsewhere that still holds files here goes when they do (removeEmptyFolders).
             if (remote.blobId === null && folder?.children.length === 0) {
                 await this.trash(folder);
                 await this.removeEmptyFolders(path.slice(0, -1));
             }
             if (remote.blobId !== null && !folder) await this.app.vault.createFolder(path.slice(0, -1));
+            // Remembered last: a folder that could not be made must not look deleted here at the next comparison.
+            await this.remember(path, remote.version, remote.blobId);
             return;
         }
         if (remote.blobId === null) {
@@ -577,7 +592,10 @@ export class SyncEngine {
         this.hooks.notice(`Red Sync: ${named(path)} was changed on two devices. The other version is saved as ${named(copy)}.`);
     }
 
-    /** Compares every file with the server's listing; after a new device joins or the server lost history. */
+    /**
+     * Compares every file with the server's listing; after a new device joins or the server lost history. Nothing
+     * repeats a comparison by itself, so a file that cannot be written is skipped at once.
+     */
     private async reconcile(): Promise<void> {
         const started = Date.now();
         const listing = await this.server.listing();
@@ -607,14 +625,14 @@ export class SyncEngine {
             } else if (!local && entry?.blobId && entry.blobId === file.blobId) {
                 deletedHere.push([path, file]);
             } else if (!local || (entry !== undefined && entry.blobId === localId)) {
-                await this.unlessUnavailable(path, () => this.takeRemote(path, file, local));
+                await this.unlessUnavailable(path, () => this.takeRemote(path, file, local), 1);
             } else {
-                await this.unlessUnavailable(path, () => this.resolve(path, entry?.blobId ?? null, local, file));
+                await this.unlessUnavailable(path, () => this.resolve(path, entry?.blobId ?? null, local, file), 1);
             }
         }
         if (this.massDeletion(deletedHere.length)) {
             this.hooks.notice(`Red Sync: ${deletedHere.length} files missing from this vault were brought back from the server rather than deleted everywhere.`);
-            for (const [path, file] of deletedHere) await this.unlessUnavailable(path, () => this.takeRemote(path, file, null));
+            for (const [path, file] of deletedHere) await this.unlessUnavailable(path, () => this.takeRemote(path, file, null), 1);
         } else {
             // Deleted here since the last sync: pass the deletions on.
             for (const [path, file] of deletedHere) {
