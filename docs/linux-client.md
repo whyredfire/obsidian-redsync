@@ -1,0 +1,50 @@
+# Linux client
+
+`cli/` is Red Sync for Linux without Obsidian: one executable that keeps a folder in sync as one more device. It runs the plug-in's own `engine.ts`, `merge.ts`, `crypto.ts`, and `connection.ts` unchanged, so it merges and resolves conflicts exactly as Obsidian does.
+
+## How it works
+
+The shared code imports `obsidian`. The build (`cli/build.ts`) points that import at `cli/src/obsidian.ts`, which provides what the code uses of Obsidian on a plain folder:
+
+| Obsidian | Here |
+| --- | --- |
+| `app.vault`: files, folders, read, write, `process`, trash | `Vault`: the folder on disk with an index in memory, as Obsidian keeps one |
+| Vault events | Raised for every write through the vault, as Obsidian does: the engine relies on them to upload what it wrote itself (a merge, a conflicted copy) |
+| Changes made outside Obsidian | A file watcher says when to look; `rescan()` compares the disk with the index and reports what changed. It also runs every minute, for what a watcher can miss |
+| `requestUrl` | `fetch` |
+| `parseYaml` | Bun's YAML parser |
+| Open editors | None: the engine always reads and writes the files |
+| IndexedDB state | `cli/src/state.ts`: SQLite in `.redsync/state.db` |
+
+The type check (`bun run check`) compiles the shared code against this file, so a new Obsidian call in the shared code fails it until the call is added here.
+
+`cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, and `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected).
+
+## The folder
+
+- Names starting with a dot are not part of the vault, as in Obsidian: `.obsidian`, `.git`, editors' temporary files.
+- `.redsync/` holds `config.json` (the token and, for an encrypted vault, the passphrase, readable only by the owner), the state, and a lock so that only one process runs per folder.
+- Files deleted by other devices go to `.trash/`.
+
+## Safety
+
+- Names from other devices that would land outside the folder (`..`), be hidden, or go through a symbolic link are refused, and never written.
+- Symbolic links in the folder are not followed.
+- Files are written to a temporary file and renamed into place, so nothing reads half a note.
+- A folder that disappears (an unmounted disk) stops the client rather than being passed on as deletions.
+
+## Known limits
+
+- **A new connection per request.** Bun keeps pooled HTTP connections that a network change left dead, which hung the client for minutes after reconnecting; each request now opens its own, at the cost of a TLS handshake each. Pool them again if Bun drops dead connections itself.
+- **YAML**: Bun's parser, not Obsidian's, decides whether a merged note's properties are valid; a rare note one accepts and the other refuses merges differently.
+- **No network events**: Obsidian checks the connection when the network returns; the client finds a dead connection by its pings (within 30 s) and then reconnects with back-off (up to 30 s).
+- **Size**: about 111 MB, most of it Bun itself, and about 45 MB of memory. The trimming and machine-code options in Bun's documentation are not in Bun 1.4.5.
+
+## Building
+
+```sh
+cd plugin && bun install    # the shared code's dependencies
+cd ../cli && bun install && bun run check && bun run build
+```
+
+`bun run build` writes `build/redsync-linux-x64` and `build/redsync-linux-arm64` (with `--bytecode`, so they start faster); `bun build.ts --host` builds one for the machine you are on. The test bench's `cli` containers run them; see [Test bench](testing.md).

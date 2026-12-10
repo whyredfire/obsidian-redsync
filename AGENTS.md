@@ -1,6 +1,6 @@
 # Red Sync: notes for coding assistants
 
-Red Sync synchronises Obsidian vaults between a person's own devices through a self-hosted server, with Cloudflare R2 as the long-term backup. Several people (a family) can share one server; each owns their own vaults. The design is in `docs/design.md` (kept out of git).
+Red Sync synchronises Obsidian vaults between a person's own devices through a self-hosted server, with Cloudflare R2 as the long-term backup. Several people (a family) can share one server; each owns their own vaults. Developer documentation is in `docs/`; the design is in `docs/design.md` (kept out of git). The README is for users: keep development detail in `docs/`.
 
 ## Layout
 

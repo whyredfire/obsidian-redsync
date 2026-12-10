@@ -45,6 +45,11 @@ jobs:
           bun install --frozen-lockfile
           bun run build
           bun run test
+      - name: Check the Linux client
+        working-directory: cli
+        run: |
+          bun install --frozen-lockfile
+          bun run check
 
   image:
     needs: check
@@ -99,13 +104,20 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build
-      - name: Attest the plug-in build
+      - name: Build the Linux client
+        working-directory: cli
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Attest the builds
         uses: actions/attest@v4
         with:
           subject-path: |
             plugin/build/main.js
             plugin/build/styles.css
             manifest.json
+            cli/build/redsync-linux-x64
+            cli/build/redsync-linux-arm64
 
       - uses: docker/login-action@v4
         with:
@@ -125,4 +137,4 @@ jobs:
           git commit -m "chore: Release ${VERSION}"
           git tag "$VERSION"
           git push origin HEAD "$VERSION"
-          gh release create "$VERSION" --title "$VERSION" --generate-notes plugin/build/main.js manifest.json plugin/build/styles.css
+          gh release create "$VERSION" --title "$VERSION" --generate-notes plugin/build/main.js manifest.json plugin/build/styles.css cli/build/redsync-linux-x64 cli/build/redsync-linux-arm64

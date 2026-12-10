@@ -15,6 +15,7 @@ Red Sync is a self-hosted alternative to a sync subscription. Changes appear on 
 - **File history**: look at or restore earlier versions of a file: every save from the last hour, then one per 10 minutes of editing, for 30 days.
 - **Easy setup for new devices**: scan a QR code; the new device joins with the passphrase, nothing to type.
 - **Desktop and mobile**: Windows, macOS, Linux, iOS, and Android.
+- **Linux without Obsidian**: a program keeps a folder on a server or a Raspberry Pi in sync, for backups, scripts, or AI agents working with your notes.
 - **Safe by default**: a vault folder that suddenly looks empty is not passed on as hundreds of deletions; files too large for the server stay on the device instead of blocking the rest.
 - **Your own storage**: Cloudflare R2 keeps every file and a snapshot of each vault, so a lost server is restored from it, or a vault exported as plain files without any server at all.
 
@@ -46,6 +47,28 @@ That is all. The status bar shows 'Synchronised', 'Synchronising', or 'Offline' 
 - Files up to 100 MB by default (the server's owner can change this). Larger files stay on the device they are on, with one notice.
 - Storage per person is set by the server's owner (10 GB by default) and includes 30 days of history. **Settings → Red Sync** shows how much is used.
 - Obsidian's settings folder (`.obsidian`) is not synchronised.
+
+## Linux without Obsidian
+
+`redsync` keeps a folder in sync as one more device, with the same merging as the plug-in. Download it from the [latest release](https://github.com/whyredfire/obsidian-redsync/releases/latest) (`redsync-linux-x64`, or `redsync-linux-arm64` for a Raspberry Pi or an ARM server):
+
+```sh
+curl -Lo redsync https://github.com/whyredfire/obsidian-redsync/releases/latest/download/redsync-linux-x64
+chmod +x redsync && sudo mv redsync /usr/local/bin/
+```
+
+On a device already set up, select **Add a device** and copy the link. Then:
+
+```sh
+redsync join '<setup link>' ~/notes   # joins the vault and names this device after the computer (--name to choose)
+redsync watch ~/notes                 # keeps the folder in sync until stopped
+redsync sync ~/notes                  # or: synchronise once and exit, for scripts and scheduled jobs
+```
+
+- For an encrypted vault, the passphrase comes with the link; if it does not, set `REDSYNC_PASSPHRASE` to it.
+- To keep it running, use the example service in [`cli/redsync.service`](cli/redsync.service).
+- Names starting with a dot (`.git`, `.obsidian`) are not synchronised. The device's own state is in `.redsync`, and files deleted on other devices go to `.trash`.
+- `--check-all` does what **Check everything again** does in Obsidian.
 
 ## Troubleshooting
 
@@ -118,21 +141,7 @@ R2 holds every file, its versions from the last 30 days, a snapshot of each vaul
 
 ## Development
 
-The repository holds the plug-in (`plugin/`, TypeScript), the server (`server/`, Rust with SQLite), and a test bench (`testbench/`: two real Obsidian devices in containers, driven by scripts).
-
-```sh
-cd plugin && bun install && bun run build && bun run test
-cd server && cargo test
-cd testbench && docker compose up -d --build && bun install
-bun run smoke              # both devices load the plug-in
-bun run sync               # synchronisation checks (bun run sync:encrypted: set up through the dialogues, encrypted)
-bun run fuzz -- --seed 7   # random use of both devices with network loss (--safe: also checks no line is lost)
-bun run drill              # the server loses its database and is restored from a snapshot
-```
-
-Watch the test devices at https://localhost:47381 and https://localhost:47382.
-
-Releases: run the 'release' workflow with a version such as `2.0.0`. It publishes the plug-in as a GitHub release and the server image to `ghcr.io/whyredfire/obsidian-redsync` (`2.0.0` and `latest`, for amd64 and arm64). The image is built before the plug-in is released, so a failed build stops the release.
+To build, test, or change Red Sync, see [docs/](docs/README.md).
 
 ## Licence
 
