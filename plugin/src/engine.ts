@@ -10,7 +10,7 @@ import type { FileEntry } from "./protocol/FileEntry";
 import type { ServerMessage } from "./protocol/ServerMessage";
 import type { VersionEntry } from "./protocol/VersionEntry";
 import { named } from "./log";
-import type { LocalState } from "./state";
+import type { SyncState } from "./state";
 
 /** A local change is uploaded once typing pauses this long… */
 const IDLE_MS = 1000;
@@ -107,7 +107,7 @@ export class SyncEngine {
     constructor(
         private readonly app: App,
         private readonly account: Account,
-        private readonly state: LocalState,
+        private readonly state: SyncState,
         private readonly codec: Codec,
         private readonly hooks: EngineHooks,
     ) {

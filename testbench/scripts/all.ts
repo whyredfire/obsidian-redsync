@@ -7,10 +7,10 @@ import { compose } from "./bench.ts";
 const seedsAt = process.argv.indexOf("--seeds");
 const seeds = (seedsAt > 0 ? process.argv[seedsAt + 1] : "1,2,3,5").split(",");
 // Longest first, so the lanes finish together.
-const jobs = [["sync.ts"], ["sync.ts", "--encrypted"], ...seeds.map((seed) => ["fuzz.ts", "--seed", seed])];
+const jobs = [["sync.ts"], ["sync.ts", "--encrypted"], ...seeds.map((seed) => ["fuzz.ts", "--seed", seed]), ["cli.ts"], ["cli.ts", "--encrypted"]];
 
 const running = compose("ps", "--services", "--status", "running").split("\n");
-const lanes = [1, 2, 3].filter((lane) => running.includes(lane === 1 ? "obsidian-a" : `obsidian-a${lane}`) && running.includes(lane === 1 ? "obsidian-b" : `obsidian-b${lane}`));
+const lanes = [1, 2, 3].filter((lane) => ["obsidian-a", "obsidian-b", "cli"].every((service) => running.includes(lane === 1 ? service : `${service}${lane}`)));
 if (lanes.length === 0) throw new Error("no pair of devices is up: docker compose up -d");
 
 const failed: string[] = [];

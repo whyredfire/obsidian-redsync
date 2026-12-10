@@ -14,6 +14,9 @@ export interface Cursor {
     seq: number;
 }
 
+/** What the engine needs of the local state; Obsidian keeps it in IndexedDB (LocalState), the Linux client in SQLite. */
+export type SyncState = Pick<LocalState, "files" | "cursor" | "get" | "set" | "remove" | "setCursor" | "close">;
+
 /** The local sync state in IndexedDB, mirrored in memory. */
 export class LocalState {
     private constructor(

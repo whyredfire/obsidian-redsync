@@ -1,0 +1,249 @@
+#!/usr/bin/env bun
+// Red Sync for Linux, without Obsidian: keeps a folder of notes in sync with a vault on a Red Sync server, as one
+// more device, with the plug-in's own synchronisation code (plugin/src).
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { parseArgs } from "node:util";
+import manifest from "../../manifest.json" with { type: "json" };
+import { plainCodec, type Codec } from "../../plugin/src/codec";
+import { type Account, call } from "../../plugin/src/connection";
+import { encryptedCodec, openFromLink } from "../../plugin/src/crypto";
+import { type Status, SyncEngine } from "../../plugin/src/engine";
+import { plain } from "../../plugin/src/log";
+import type { Joined } from "../../plugin/src/protocol/Joined";
+import { App } from "./obsidian";
+import { SqliteState } from "./state";
+
+// The shared code was written for Obsidian's window; its timers are the same here.
+Object.assign(globalThis, { window: globalThis });
+
+const USAGE = `Red Sync ${manifest.version}: keeps a folder in sync with a vault on a Red Sync server.
+
+Usage:
+  redsync join <setup link> [folder] [--name <device name>] [--merge]
+      Joins the vault as a new device, with a setup link from 'Add a device' in Red Sync's settings on
+      another device. The folder must be empty unless --merge is given; what it holds is then uploaded.
+      For an encrypted vault, the passphrase comes with the link, or from REDSYNC_PASSPHRASE.
+  redsync watch [folder] [--check-all] [--debug]
+      Keeps the folder in sync until stopped.
+  redsync sync [folder] [--check-all] [--timeout <seconds>] [--debug]
+      Synchronises once, then exits: 0 when everything is in sync, 1 when not.
+
+--check-all compares every file with the server first, as 'Check everything again' does in Obsidian;
+it tries again files that were skipped.
+
+The folder is the current one unless given. Names starting with a dot are not synchronised; Red Sync keeps
+this device's state in .redsync, and files deleted by other devices go to .trash.`;
+
+interface Config {
+    serverUrl: string;
+    vaultId: string;
+    vaultName: string;
+    deviceId: string;
+    deviceName: string;
+    token: string;
+    encrypted: boolean;
+    kdfSalt: string | null;
+    keyCheck: string | null;
+    /** Kept next to the notes it unlocks, which are on this disk unencrypted anyway. */
+    passphrase: string | null;
+}
+
+const { values: flags, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+        name: { type: "string" },
+        merge: { type: "boolean" },
+        debug: { type: "boolean" },
+        timeout: { type: "string" },
+        "check-all": { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
+    },
+});
+
+const stamp = (message: string) => `${new Date().toISOString()} ${plain(message)}`;
+const out = (message: string) => console.log(stamp(message));
+const warn = (message: string) => console.error(stamp(message));
+function fail(message: string, code = 1): never {
+    console.error(message);
+    process.exit(code);
+}
+
+function parseSetupLink(text: string): { server: string; vault: string; code: string; key?: string } | null {
+    try {
+        const url = new URL(text.trim());
+        const [server, vault, code, key] = ["server", "vault", "code", "key"].map((name) => url.searchParams.get(name));
+        return server && vault && code ? { server: server.replace(/\/+$/, ""), vault, code, ...(key ? { key } : {}) } : null;
+    } catch {
+        return null;
+    }
+}
+
+const stateDir = (folder: string) => join(folder, ".redsync");
+const configFile = (folder: string) => join(stateDir(folder), "config.json");
+const saveConfig = (folder: string, config: Config) => writeFileSync(configFile(folder), JSON.stringify(config, null, 2), { mode: 0o600 });
+
+async function joinVault(text: string, folder: string): Promise<void> {
+    const link = parseSetupLink(text);
+    if (!link) fail("This is not a Red Sync setup link. Create one with 'Add a device' in Red Sync's settings on another device.", 2);
+    mkdirSync(folder, { recursive: true });
+    if (existsSync(configFile(folder))) fail(`${folder} already synchronises a vault.`);
+    const visible = readdirSync(folder).filter((name) => !name.startsWith("."));
+    if (visible.length > 0 && !flags.merge) {
+        fail(`${folder} is not empty. Choose an empty folder, or add --merge to upload what it holds to the vault.`, 2);
+    }
+    const deviceName = flags.name?.trim() || hostname();
+    const joined = await call<Joined>(link.server, "POST", `/vaults/${link.vault}/devices`, { json: { code: link.code, deviceName } }).catch((error) =>
+        fail(`Could not join the vault: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    const { vault } = joined;
+    // Saved before the passphrase is checked: the setup link works only once.
+    mkdirSync(stateDir(folder), { recursive: true, mode: 0o700 });
+    const config: Config = {
+        serverUrl: link.server,
+        vaultId: vault.id,
+        vaultName: vault.name,
+        deviceId: joined.deviceId,
+        deviceName,
+        token: joined.token,
+        encrypted: vault.encrypted,
+        kdfSalt: vault.kdfSalt,
+        keyCheck: vault.keyCheck,
+        passphrase: null,
+    };
+    saveConfig(folder, config);
+    if (vault.encrypted) {
+        let passphrase = link.key && joined.sealed ? await openFromLink(link.key, joined.sealed).catch(() => null) : null;
+        passphrase ??= process.env.REDSYNC_PASSPHRASE ?? null;
+        if (!passphrase || !(await encryptedCodec(passphrase, vault.kdfSalt!, vault.keyCheck!).then(() => true, () => false))) {
+            fail(`Joined ${vault.name} as ${deviceName}, but the vault's passphrase is ${passphrase ? "wrong" : "missing"}. Set REDSYNC_PASSPHRASE to it and run 'redsync sync'.`);
+        }
+        saveConfig(folder, { ...config, passphrase });
+    }
+    console.log(`Joined ${vault.name} as ${deviceName}. Run 'redsync watch ${folder}' to keep the folder in sync.`);
+}
+
+/** One engine per folder: a second would be the same device twice. */
+function lock(folder: string): void {
+    const file = join(stateDir(folder), "lock");
+    const alive = (pid: number) => {
+        try {
+            process.kill(pid, 0);
+            return true;
+        } catch (error) {
+            return (error as { code?: string }).code === "EPERM";
+        }
+    };
+    try {
+        writeFileSync(file, String(process.pid), { flag: "wx" });
+    } catch {
+        const pid = Number(readFileSync(file, "utf8"));
+        if (pid && pid !== process.pid && alive(pid)) fail(`Red Sync already runs on ${folder} (process ${pid}).`);
+        writeFileSync(file, String(process.pid));
+    }
+    process.on("exit", () => rmSync(file, { force: true }));
+}
+
+async function run(folder: string, once: boolean): Promise<void> {
+    if (!existsSync(configFile(folder))) fail(`${folder} is not set up. Join a vault first: redsync join <setup link> ${folder}`, 2);
+    const config = JSON.parse(readFileSync(configFile(folder), "utf8")) as Config;
+    lock(folder);
+    let codec: Codec = plainCodec;
+    if (config.encrypted) {
+        const passphrase = config.passphrase ?? process.env.REDSYNC_PASSPHRASE ?? "";
+        codec = await encryptedCodec(passphrase, config.kdfSalt!, config.keyCheck!).catch(() =>
+            fail(`The vault's passphrase is ${passphrase ? "wrong" : "missing"}. Set REDSYNC_PASSPHRASE to it.`),
+        );
+        if (config.passphrase !== passphrase) saveConfig(folder, { ...config, passphrase });
+    }
+
+    const app = new App(folder);
+    const state = SqliteState.open(join(stateDir(folder), "state.db"));
+    const account: Account = { serverUrl: config.serverUrl, vaultId: config.vaultId, deviceId: config.deviceId, token: config.token, plugin: manifest.version };
+    let status = { state: "offline", pending: 0 } as Status;
+    let shown = "";
+    /** The server's newest change when this device connected: a single run is done once it has caught up to it. */
+    let head = -1;
+    const engine = new SyncEngine(app, account, state, codec, {
+        log: out,
+        debug: (message) => {
+            const connected = /the server is at change (\d+)/.exec(message);
+            if (connected) head = Math.max(head, Number(connected[1]));
+            if (flags.debug) out(message);
+        },
+        notice: warn,
+        status: (next) => {
+            status = next;
+            // Synced and syncing alternate with every change: only going online, offline, or failing is shown.
+            const text = "reason" in next ? `Sync ${next.state}: ${next.reason}` : next.state === "offline" ? "Offline." : "Synchronised.";
+            if (text !== shown && !flags.debug) out(text);
+            shown = text;
+            // Stopped means this version and the server cannot work together: waiting would not change that.
+            if (next.state === "stopped") stop(1);
+        },
+        revoked: () => {
+            warn("This device was disconnected from the vault. Join it again with a new setup link.");
+            process.exit(3);
+        },
+    });
+    const stop = (code: number) => {
+        engine.stop();
+        process.exit(code);
+    };
+    process.on("SIGINT", () => stop(0));
+    process.on("SIGTERM", () => stop(0));
+    app.vault.on((file) => engine.onLocalChange(file));
+    engine.start();
+    if (flags["check-all"]) engine.checkAll();
+
+    if (once) {
+        const limit = Date.now() + Number(flags.timeout ?? 300) * 1000;
+        let settledSince = 0;
+        for (;;) {
+            await Bun.sleep(200);
+            if (status.state === "stopped" || status.state === "failing") stop(1);
+            // Quiet for longer than local changes wait before they are uploaded.
+            const done = status.state === "synced" && status.pending === 0 && head >= 0 && state.cursor.seq >= head;
+            settledSince = done ? settledSince || Date.now() : 0;
+            if (settledSince && Date.now() - settledSince > 2500) stop(0);
+            if (Date.now() > limit) {
+                warn(`Not in sync after ${flags.timeout ?? 300} s (${status.state}).`);
+                stop(1);
+            }
+        }
+    }
+
+    // The watcher only says when to look; the comparison with the disk decides what changed. Looking every minute
+    // as well catches what a watcher can miss (a full event queue, a network file system).
+    let timer: Timer | undefined;
+    const rescan = () => {
+        try {
+            for (const [, file] of app.vault.rescan()) engine.onLocalChange(file);
+        } catch (error) {
+            warn(`Stopped: ${error instanceof Error ? error.message : String(error)}`);
+            stop(1);
+        }
+    };
+    watch(folder, { recursive: true }, (_event, name) => {
+        if (name && String(name).split(sep).some((part) => part.startsWith("."))) return;
+        clearTimeout(timer);
+        timer = setTimeout(rescan, 200);
+    });
+    setInterval(rescan, 60_000);
+}
+
+const [command, ...rest] = positionals;
+if (flags.version) {
+    console.log(manifest.version);
+} else if (flags.help || !command) {
+    console.log(USAGE);
+} else if (command === "join") {
+    if (!rest[0]) fail(USAGE, 2);
+    await joinVault(rest[0], resolve(rest[1] ?? "."));
+} else if (command === "watch" || command === "sync") {
+    await run(resolve(rest[0] ?? "."), command === "sync");
+} else {
+    fail(USAGE, 2);
+}

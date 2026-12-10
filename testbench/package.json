@@ -8,6 +8,8 @@
     "sync:encrypted": "node scripts/sync.ts --encrypted",
     "fuzz": "node scripts/fuzz.ts",
     "drill": "node scripts/drill.ts",
+    "cli": "node scripts/cli.ts",
+    "cli:encrypted": "node scripts/cli.ts --encrypted",
     "all": "node scripts/all.ts"
   },
   "devDependencies": {

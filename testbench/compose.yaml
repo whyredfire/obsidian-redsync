@@ -12,6 +12,17 @@ x-obsidian: &obsidian
     TZ: Etc/UTC
     RESTART_APP: "true"
 
+# Device C: the Linux client (cli/build, from "cd cli && bun run build"), no Obsidian. Scripts run it with
+# docker compose exec; like B, it reaches the server only through "sync". CLI_PLATFORM=linux/amd64 runs the x64 build.
+x-cli: &cli
+  image: debian:bookworm-slim
+  platform: ${CLI_PLATFORM:-}
+  init: true
+  networks: [sync]
+  volumes:
+    - ../cli/build:/opt/redsync:ro
+  command: [sh, -c, 'ln -sf /opt/redsync/redsync-linux-$$(uname -m | sed "s/aarch64/arm64/; s/x86_64/x64/") /usr/local/bin/redsync && exec sleep infinity']
+
 services:
   server:
     build: ../server
@@ -77,6 +88,15 @@ services:
       - obsidian-b3:/config
       - ./data/vault-b3:/config/vault
       - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+
+  cli:
+    <<: *cli
+  cli2:
+    <<: *cli
+    profiles: [parallel]
+  cli3:
+    <<: *cli
+    profiles: [parallel]
 
 networks:
   sync: {}

@@ -12,12 +12,14 @@ export const A_SERVICE = `obsidian-a${lane}`;
 export const B_SERVICE = `obsidian-b${lane}`;
 export const SERVER_FROM_DEVICES = "http://server:8080";
 export const B_CONTAINER = `redsync-testbench-${B_SERVICE}-1`;
+/** Device C, the Linux client without Obsidian (scripts/cli.ts). */
+export const CLI_SERVICE = `cli${lane}`;
 export const SYNC_NETWORK = "redsync-testbench_sync";
 
 export const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { encoding: "utf8" });
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-export const setOnline = (online: boolean) =>
-    execFileSync("docker", ["network", online ? "connect" : "disconnect", SYNC_NETWORK, B_CONTAINER], { stdio: "pipe" });
+export const setOnline = (online: boolean, container = B_CONTAINER) =>
+    execFileSync("docker", ["network", online ? "connect" : "disconnect", SYNC_NETWORK, container], { stdio: "pipe" });
 
 /** The service a DevTools port belongs to: obsidian-a and obsidian-b, with the lane's number after lane 1. */
 const serviceAt = (port: number) => {

@@ -1,0 +1,17 @@
+# A user service that keeps ~/notes in sync: copy to ~/.config/systemd/user/, change the folder if needed, then
+#   systemctl --user enable --now redsync
+# and, to keep it running while logged out: loginctl enable-linger
+[Unit]
+Description=Red Sync: keeps a folder in sync with a vault on a Red Sync server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/redsync watch %h/notes
+Restart=on-failure
+RestartSec=30
+# 3: this device was disconnected from the vault; restarting cannot change that.
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=default.target
