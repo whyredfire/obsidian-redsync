@@ -2,7 +2,7 @@
 // `docker compose --profile parallel up -d`), then the restore drill on its own, since it restarts the server.
 // Usage: node scripts/all.ts [--seeds 1,2,3,5]
 import { spawn } from "node:child_process";
-import { compose, DEVTOOLS } from "./bench.ts";
+import { compose } from "./bench.ts";
 
 const seedsAt = process.argv.indexOf("--seeds");
 const seeds = (seedsAt > 0 ? process.argv[seedsAt + 1] : "1,2,3,5").split(",");
@@ -12,12 +12,6 @@ const jobs = [["sync.ts"], ["sync.ts", "--encrypted"], ...seeds.map((seed) => ["
 const running = compose("ps", "--services", "--status", "running").split("\n");
 const lanes = [1, 2, 3].filter((lane) => running.includes(lane === 1 ? "obsidian-a" : `obsidian-a${lane}`) && running.includes(lane === 1 ? "obsidian-b" : `obsidian-b${lane}`));
 if (lanes.length === 0) throw new Error("no pair of devices is up: docker compose up -d");
-// A port forwarded to the wrong container (seen once with OrbStack) would make two lanes drive one device.
-const ports = lanes.flatMap((lane) => [DEVTOOLS.a, DEVTOOLS.b].map((port) => port + 20 * (lane - 1)));
-const browsers = await Promise.all(ports.map(async (port) => ((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl.split("/").at(-1)));
-if (new Set(browsers).size !== browsers.length) {
-    throw new Error(`two DevTools ports reach the same device (${ports.join(", ")}): docker compose --profile parallel up -d --force-recreate`);
-}
 
 const failed: string[] = [];
 const started = Date.now();

@@ -19,13 +19,20 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 export const setOnline = (online: boolean) =>
     execFileSync("docker", ["network", online ? "connect" : "disconnect", SYNC_NETWORK, B_CONTAINER], { stdio: "pipe" });
 
+/** The service a DevTools port belongs to: obsidian-a and obsidian-b, with the lane's number after lane 1. */
+const serviceAt = (port: number) => {
+    const lane = Math.floor((port - 47391) / 20) + 1;
+    return `obsidian-${(port - 47391) % 20 === 0 ? "a" : "b"}${lane === 1 ? "" : lane}`;
+};
+
 /** The device's vault window; a container that has just started gets a minute to open it. */
 export async function device(port: number): Promise<Page> {
     for (let attempt = 0; ; attempt++) {
         try {
             const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
             const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes("index.html"));
-            if (page) return page;
+            // Returned, not awaited: a wrong container is not worth retrying.
+            if (page) return checked(page, port);
             await browser.close();
         } catch (error) {
             if (attempt >= 30) throw error;
@@ -33,6 +40,19 @@ export async function device(port: number): Promise<Page> {
         if (attempt >= 30) throw new Error(`no vault window on port ${port}`);
         await sleep(2000);
     }
+}
+
+/**
+ * A port forwarded to the wrong container (seen with OrbStack, also after a run started) makes two lanes drive one
+ * device; a container's host name is its ID.
+ */
+async function checked(page: Page, port: number): Promise<Page> {
+    const host = await page.evaluate(() => (window as any).require("os").hostname() as string);
+    const service = serviceAt(port);
+    if (!compose("ps", "-q", service).startsWith(host)) {
+        throw new Error(`port ${port} reaches another container than ${service}: docker compose --profile parallel up -d --force-recreate ${service}`);
+    }
+    return page;
 }
 
 /** Runs `body` in Obsidian with `app` and the plug-in in scope. */
