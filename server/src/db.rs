@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 const SCHEMA: &str = "
@@ -91,8 +91,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let connection = Connection::open(path)?;
+    let mut connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
+    // Litestream writes to the same file. A deferred transaction that reads, then writes after Litestream did, fails at
+    // once with "database is locked" (SQLite skips the busy timeout there); one that locks first waits its turn.
+    connection.set_transaction_behavior(TransactionBehavior::Immediate);
     connection.execute_batch(SCHEMA)?;
     migrate(&connection)?;
     Ok(connection)
@@ -185,6 +188,25 @@ pub fn valid_blob_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Litestream, a second writer to the file, must not make the server's transactions fail.
+    #[test]
+    fn transactions_take_the_write_lock_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("redsync.db");
+        let mut server = open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.busy_timeout(Duration::ZERO).unwrap();
+        other.execute_batch("CREATE TABLE IF NOT EXISTS other(x)").unwrap();
+
+        let tx = server.transaction().unwrap();
+        let _: i64 = tx.query_row("SELECT COUNT(*) FROM vaults", [], |r| r.get(0)).unwrap();
+        // With a deferred transaction this write would get in, and the server's write below would fail.
+        assert!(other.execute("INSERT INTO other VALUES (1)", []).is_err(), "the server holds the write lock");
+        tx.execute("INSERT INTO users(id, name, quota_bytes, created_at) VALUES('u', 'me', 1, 0)", []).unwrap();
+        tx.commit().unwrap();
+        other.execute("INSERT INTO other VALUES (1)", []).unwrap();
+    }
 
     #[test]
     fn codes_survive_retyping() {
