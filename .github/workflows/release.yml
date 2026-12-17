@@ -50,6 +50,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run check
+          bun run test
 
   image:
     needs: check

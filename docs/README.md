@@ -27,7 +27,7 @@ You need [Bun](https://bun.sh), Rust (stable), and Docker (OrbStack works on mac
 ```sh
 cd plugin && bun install && bun run build && bun run test   # the plug-in into plugin/build/, and its unit tests
 cd server && cargo test                                     # the server's tests
-cd cli && bun install && bun run check && bun run build     # the Linux client into cli/build/ (needs plugin/node_modules)
+cd cli && bun install && bun run check && bun run test && bun run build   # the Linux client into cli/build/ (needs plugin/node_modules)
 ```
 
 `cargo test` also writes the TypeScript types of every message to `plugin/src/protocol/`. Commit them with the change to `protocol.rs`, and never edit them by hand.

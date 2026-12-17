@@ -18,7 +18,9 @@ The shared code imports `obsidian`. The build (`cli/build.ts`) points that impor
 
 The type check (`bun run check`) compiles the shared code against this file, so a new Obsidian call in the shared code fails it until the call is added here.
 
-`cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, and `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected).
+`cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected), and `update`.
+
+`update` (`cli/src/update.ts`) asks GitHub for the latest release, downloads the executable for this processor next to the running one, and replaces it with a rename only once the download runs and reports the release's version. A debug build (`0.2.3-debug.…`) counts as older than the release it comes before. `bun run test` covers it against a release served locally.
 
 `watch` and `sync` take several folders, and a folder whose subfolders were joined (as a link for several [shared folders](shared-folders.md) makes) stands for all of them. Each folder gets its own engine, state, and lock, in one process; a folder whose device is disconnected stops on its own, and the process exits 3 only when none is left.
 

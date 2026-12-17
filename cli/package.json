@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "bun build.ts",
-    "check": "tsc -p ."
+    "check": "tsc -p .",
+    "test": "bun test"
   },
   "devDependencies": {
     "@types/bun": "latest",

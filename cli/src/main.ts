@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Red Sync for Linux, without Obsidian: keeps a folder of notes in sync with a vault on a Red Sync server, as one
 // more device, with the plug-in's own synchronisation code (plugin/src).
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -14,6 +14,9 @@ import { plain } from "../../plugin/src/log";
 import type { Joined } from "../../plugin/src/protocol/Joined";
 import { App } from "./obsidian";
 import { SqliteState } from "./state";
+import { update } from "./update";
+
+const RELEASES = "https://api.github.com/repos/whyredfire/obsidian-redsync/releases/latest";
 
 // The shared code was written for Obsidian's window; its timers are the same here.
 Object.assign(globalThis, { window: globalThis });
@@ -32,6 +35,9 @@ Usage:
       (as a link for several shared folders makes) stands for all of them.
   redsync sync [folder...] [--check-all] [--timeout <seconds>] [--debug]
       Synchronises once, then exits: 0 when everything is in sync, 1 when not.
+  redsync update
+      Replaces this program with the latest release, when there is a newer one. Restart running
+      'redsync watch' processes afterwards.
 
 --check-all compares every file with the server first, as 'Check everything again' does in Obsidian;
 it tries again files that were skipped.
@@ -326,6 +332,8 @@ if (flags.version) {
 } else if (command === "join") {
     if (!rest[0]) fail(USAGE, 2);
     await joinVault(rest[0], resolve(rest[1] ?? "."));
+} else if (command === "update") {
+    await update(RELEASES, realpathSync(process.execPath), manifest.version).then(console.log, (error: Error) => fail(error.message));
 } else if (command === "watch" || command === "sync") {
     await run(foldersOf(rest.length ? rest : ["."]), command === "sync");
 } else {

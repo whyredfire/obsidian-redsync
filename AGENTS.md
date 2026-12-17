@@ -28,7 +28,7 @@ Before changing synchronisation, run the test bench suites and several fuzz seed
 ```sh
 cd plugin && bun install && bun run build   # plug-in into plugin/build/
 cd plugin && bun run test                   # plug-in unit tests
-cd cli && bun install && bun run check && bun run build   # Linux client into cli/build/ (needs plugin/node_modules)
+cd cli && bun install && bun run check && bun run test && bun run build   # Linux client into cli/build/ (needs plugin/node_modules)
 cd server && cargo test                     # server tests; regenerates plugin/src/protocol/
 cd testbench && docker compose up -d --build && bun install && bun run smoke
 cd testbench && bun run sync && bun run sync:encrypted && bun run drill
