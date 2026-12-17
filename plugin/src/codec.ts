@@ -13,6 +13,9 @@ export interface Codec {
     decodeBlob(data: ArrayBuffer): Promise<ArrayBuffer>;
     encodeMeta(meta: Meta): Promise<string>;
     decodeMeta(meta: string): Promise<Meta>;
+    /** Text only this vault's devices can read, such as a shared folder's passphrase; as it is when not encrypted. */
+    seal(text: string): Promise<string>;
+    unseal(sealed: string): Promise<string>;
 }
 
 /** Without end-to-end encryption: paths and metadata as they are, blob IDs are SHA-256 of the content. */
@@ -23,6 +26,8 @@ export const plainCodec: Codec = {
     decodeBlob: async (data) => data,
     encodeMeta: async (meta) => JSON.stringify(meta),
     decodeMeta: async (meta) => JSON.parse(meta) as Meta,
+    seal: async (text) => text,
+    unseal: async (sealed) => sealed,
 };
 
 export function hex(data: ArrayBuffer): string {

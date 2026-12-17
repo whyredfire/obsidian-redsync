@@ -176,7 +176,8 @@ const plant = (path: string) =>
     );
 
 // Files outside the vault that Obsidian opens are named "file:/…": A does not upload one, and B does not write over its own.
-compose("exec", "-T", A_SERVICE, "sh", "-c", "echo outside > /tmp/outside.md");
+// Writable by Obsidian, which runs as another user than docker compose exec.
+compose("exec", "-T", A_SERVICE, "sh", "-c", "echo outside > /tmp/outside.md && chmod 666 /tmp/outside.md");
 compose("exec", "-T", B_SERVICE, "sh", "-c", "echo mine > /tmp/planted.md");
 await run(a, `const file = app.vault.getFileByPath("file:/tmp/outside.md"); window.outsideLeaf = app.workspace.getLeaf(true); await window.outsideLeaf.openFile(file); await app.vault.modify(file, "edited");`);
 const plantedOutside = await plant("file:/tmp/planted.md");

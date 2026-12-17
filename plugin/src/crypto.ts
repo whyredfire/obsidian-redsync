@@ -37,6 +37,9 @@ export async function encryptedCodec(passphrase: string, kdfSalt: string, keyChe
         decodeBlob: (data) => open(keys.encrypt, data),
         encodeMeta: async (meta) => toBase64(await seal(keys.encrypt, encoder.encode(JSON.stringify(meta)))),
         decodeMeta: async (meta) => JSON.parse(decoder.decode(await open(keys.encrypt, fromBase64(meta)))) as Meta,
+        // As metadata is: server/src/export.rs opens a shared folder's seal the same way.
+        seal: async (text) => toBase64(await seal(keys.encrypt, encoder.encode(text))),
+        unseal: async (sealed) => decoder.decode(await open(keys.encrypt, fromBase64(sealed))),
     };
 }
 

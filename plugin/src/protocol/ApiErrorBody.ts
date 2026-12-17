@@ -5,6 +5,6 @@
  */
 export type ApiErrorBody = { 
 /**
- * Machine-readable: badRequest, unauthorized, invalidCode, notFound, tooLarge, quotaExceeded, internal.
+ * Machine-readable: badRequest, unauthorized, forbidden, invalidCode, notFound, tooLarge, quotaExceeded, internal.
  */
 error: string, message: string, };

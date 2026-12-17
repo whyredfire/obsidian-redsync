@@ -7,7 +7,7 @@ import { compose } from "./bench.ts";
 const seedsAt = process.argv.indexOf("--seeds");
 const seeds = (seedsAt > 0 ? process.argv[seedsAt + 1] : "1,2,3,5").split(",");
 // Longest first, so the lanes finish together.
-const jobs = [["sync.ts"], ["sync.ts", "--encrypted"], ...seeds.map((seed) => ["fuzz.ts", "--seed", seed]), ["cli.ts"], ["cli.ts", "--encrypted"]];
+const jobs = [["sync.ts"], ["sync.ts", "--encrypted"], ...seeds.map((seed) => ["fuzz.ts", "--seed", seed]), ["cli.ts"], ["cli.ts", "--encrypted"], ["shares.ts"], ["shares.ts", "--encrypted"]];
 
 const running = compose("ps", "--services", "--status", "running").split("\n");
 const lanes = [1, 2, 3].filter((lane) => ["obsidian-a", "obsidian-b", "cli"].every((service) => running.includes(lane === 1 ? service : `${service}${lane}`)));

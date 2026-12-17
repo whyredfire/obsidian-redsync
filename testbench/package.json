@@ -10,6 +10,8 @@
     "drill": "node scripts/drill.ts",
     "cli": "node scripts/cli.ts",
     "cli:encrypted": "node scripts/cli.ts --encrypted",
+    "shares": "node scripts/shares.ts",
+    "shares:encrypted": "node scripts/shares.ts --encrypted",
     "all": "node scripts/all.ts"
   },
   "devDependencies": {

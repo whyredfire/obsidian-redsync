@@ -9,4 +9,4 @@ export type ServerMessage = { "type": "welcome", epoch: string, headSeq: number,
 /**
  * The plug-in is older than config::DEPRECATED_BELOW: it still works, but should be updated.
  */
-deprecated: boolean, } | { "type": "changes", after: number, items: Array<Change>, upTo: number, more: boolean, } | { "type": "reset", epoch: string, } | { "type": "result", req: string, results: Array<CommitResult>, } | { "type": "pong" };
+deprecated: boolean, } | { "type": "changes", after: number, items: Array<Change>, upTo: number, more: boolean, } | { "type": "reset", epoch: string, } | { "type": "result", req: string, results: Array<CommitResult>, } | { "type": "pong" } | { "type": "sharesChanged" };

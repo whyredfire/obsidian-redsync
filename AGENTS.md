@@ -5,7 +5,7 @@ Red Sync synchronises Obsidian vaults between a person's own devices through a s
 ## Layout
 
 - `plugin/`: the Obsidian plug-in (TypeScript, Bun, esbuild). Plug-in ID `red-sync`; needs Obsidian 1.13.0 or later. `manifest.json` and `versions.json` are at the repository root, where Obsidian reads them; the plug-in is in Obsidian's community directory (https://community.obsidian.md/plugins/red-sync).
-    - `engine.ts`: synchronisation. `merge.ts`: three-way merge (lines first, then characters). `crypto.ts`: end-to-end encryption, mirrored by `server/src/export.rs` (the fixture in `server/tests/fixtures/` comes from `plugin/scripts/fixture.ts`).
+    - `engine.ts`: synchronisation. `shares.ts`: shared folders (`docs/shared-folders.md`), each synchronised by an engine of its own beside the vault's. `merge.ts`: three-way merge (lines first, then characters). `crypto.ts`: end-to-end encryption, mirrored by `server/src/export.rs` (the fixture in `server/tests/fixtures/` comes from `plugin/scripts/fixture.ts`).
 - `cli/`: the Linux client without Obsidian (`redsync join | watch | sync`), one Bun executable per processor (linux-x64, linux-arm64). It runs the plug-in's own `engine.ts`, `merge.ts`, `crypto.ts`, and `connection.ts`; the build points their `obsidian` import at `cli/src/obsidian.ts`, which provides what they use of Obsidian on a plain folder, and `cli/src/state.ts` keeps the state in SQLite. A new Obsidian call in the shared code must be added there too (`bun run check` fails until it is).
 - `server/`: the sync server (Rust, axum, SQLite). `src/protocol.rs` defines every message; `cargo test` regenerates their TypeScript types in `plugin/src/protocol/` (commit them, never edit them by hand).
 - `testbench/`: docker compose with two Obsidian containers (devices A and B), a Linux client container (device C), and the server, plus scripts that drive the devices over the Chrome DevTools Protocol. Device B's vault is on a case-insensitive file system; its network to the server can be cut.
@@ -33,6 +33,7 @@ cd server && cargo test                     # server tests; regenerates plugin/s
 cd testbench && docker compose up -d --build && bun install && bun run smoke
 cd testbench && bun run sync && bun run sync:encrypted && bun run drill
 cd testbench && bun run cli && bun run cli:encrypted   # device A with the Linux client; CLI_PLATFORM=linux/amd64 docker compose up -d cli for the x64 build
+cd testbench && bun run shares && bun run shares:encrypted   # shared folders: A shares, B follows, C joins only the folder
 cd testbench && bun run fuzz -- --seed 1 [--safe]   # random use of both devices; failures print the seed
 cd testbench && docker compose --profile parallel up -d && bun run all   # every suite, side by side on three pairs of devices
 cd testbench && docker compose exec server redsync-server user add <name>   # prints an invite code

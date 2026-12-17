@@ -27,6 +27,10 @@ pub enum ClientMessage {
         /// The plug-in's version; 0.2.0, the one release speaking protocol 3 that does not send it, is assumed.
         #[serde(default = "unsent_plugin")]
         plugin: String,
+        /// The device keeps shared folders out of this vault's synchronisation (see docs/shared-folders.md). Devices
+        /// that do not may not connect to a vault that has shares, nor be there when the first is created.
+        #[serde(default)]
+        shares: bool,
     },
     Commit {
         req: String,
@@ -70,6 +74,8 @@ pub enum ServerMessage {
         results: Vec<CommitResult>,
     },
     Pong,
+    /// The vault's shared folders changed: fetch the list again.
+    SharesChanged,
 }
 
 /// One accepted change.
@@ -167,6 +173,9 @@ pub struct Joined {
 pub struct CreateEnrolment {
     /// Encrypted with a key that only the setup link holds; the server cannot read it.
     pub sealed: Option<String>,
+    /// The device that joins with it may only synchronise: no setup links, no disconnecting or renaming others.
+    #[serde(default)]
+    pub limited: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -206,6 +215,8 @@ pub struct DeviceInfo {
     #[ts(type = "number | null")]
     pub last_seen: Option<i64>,
     pub this_device: bool,
+    /// "full", "member" (an Obsidian device's stand-in in a shared folder), or "limited" (joined with a share link).
+    pub role: String,
     /// Changes from the other devices, older than a minute, that this one has not applied yet.
     #[ts(type = "number")]
     pub behind: i64,
@@ -216,6 +227,40 @@ pub struct DeviceInfo {
 #[ts(export)]
 pub struct RenameDevice {
     pub name: String,
+}
+
+/// POST /v1/vaults/{vault}/shares: makes a folder of the vault a vault of its own.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CreateShare {
+    pub encrypted: bool,
+    pub kdf_salt: Option<String>,
+    pub key_check: Option<String>,
+    /// The folder's path and the share's passphrase, sealed with the parent vault's key; the server cannot read it.
+    pub seal: String,
+}
+
+/// PATCH /v1/vaults/{vault}/shares/{share}: the folder was renamed or moved.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateShare {
+    pub seal: String,
+}
+
+/// One shared folder of a vault, as GET /v1/vaults/{vault}/shares lists them.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Share {
+    pub id: String,
+    pub seal: String,
+    pub encrypted: bool,
+    pub kdf_salt: Option<String>,
+    pub key_check: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: i64,
 }
 
 /// The current state of one path.
@@ -264,7 +309,7 @@ pub struct VersionEntry {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct ApiErrorBody {
-    /// Machine-readable: badRequest, unauthorized, invalidCode, notFound, tooLarge, quotaExceeded, internal.
+    /// Machine-readable: badRequest, unauthorized, forbidden, invalidCode, notFound, tooLarge, quotaExceeded, internal.
     pub error: String,
     pub message: String,
 }

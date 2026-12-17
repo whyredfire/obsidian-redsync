@@ -2,6 +2,10 @@
 
 export type DeviceInfo = { id: string, name: string, createdAt: number, lastSeen: number | null, thisDevice: boolean, 
 /**
+ * "full", "member" (an Obsidian device's stand-in in a shared folder), or "limited" (joined with a share link).
+ */
+role: string, 
+/**
  * Changes from the other devices, older than a minute, that this one has not applied yet.
  */
 behind: number, };

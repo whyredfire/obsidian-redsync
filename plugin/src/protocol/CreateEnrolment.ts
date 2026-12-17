@@ -7,4 +7,8 @@ export type CreateEnrolment = {
 /**
  * Encrypted with a key that only the setup link holds; the server cannot read it.
  */
-sealed: string | null, };
+sealed: string | null, 
+/**
+ * The device that joins with it may only synchronise: no setup links, no disconnecting or renaming others.
+ */
+limited: boolean, };

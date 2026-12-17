@@ -45,7 +45,7 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
 
     let first = tokio::time::timeout(Duration::from_secs(10), receiver.next()).await.context("no hello within 10 s")?;
     let Some(Ok(Message::Text(text))) = first else { bail!("expected hello") };
-    let ClientMessage::Hello { vault, token, epoch, since, protocol, plugin } = serde_json::from_str(&text)? else {
+    let ClientMessage::Hello { vault, token, epoch, since, protocol, plugin, shares } = serde_json::from_str(&text)? else {
         bail!("expected hello");
     };
     if protocol != PROTOCOL_VERSION {
@@ -64,6 +64,19 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
         }
     };
     let device_id = auth.device_id.clone();
+    let (device, vault_id) = (device_id.clone(), vault.clone());
+    let has_shares = state
+        .db
+        .call(move |c| -> rusqlite::Result<bool> {
+            c.execute("UPDATE devices SET shares = ?1 WHERE id = ?2", params![shares, device])?;
+            c.query_row("SELECT EXISTS(SELECT 1 FROM vaults WHERE parent_id = ?1 AND removed_at IS NULL)", [vault_id], |r| r.get(0))
+        })
+        .await?;
+    // It would synchronise the shared folders through this vault as well.
+    if has_shares && !shares {
+        tracing::warn!("device {device_id} (plug-in {plugin}) refused: vault {vault} has shared folders, which it does not support");
+        return close(&mut sender, CLOSE_UNSUPPORTED, "shared folders unsupported").await;
+    }
     tracing::info!("device {device_id} (plug-in {plugin}) connected to vault {vault} from seq {since}");
     let result = connected(&state, sender, receiver, auth, epoch, since, &plugin).await;
     tracing::info!("device {device_id} disconnected{}", result.as_ref().err().map(|e| format!(": {e:#}")).unwrap_or_default());
@@ -74,7 +87,7 @@ async fn connected(
     state: &AppState,
     mut sender: Sender,
     mut receiver: futures_util::stream::SplitStream<WebSocket>,
-    api::Auth { vault_id: vault, device_id }: api::Auth,
+    api::Auth { vault_id: vault, device_id, .. }: api::Auth,
     epoch: Option<String>,
     since: i64,
     plugin: &str,
@@ -177,6 +190,7 @@ async fn live(
                 // A gap (or a missed message): read the log instead.
                 Ok(Event::Change(change)) if change.seq > *cursor => *cursor = backfill(state, sender, vault, device_id, *cursor).await?,
                 Ok(Event::Revoked(id)) if id == device_id => return close(sender, CLOSE_REVOKED, "revoked").await,
+                Ok(Event::SharesChanged) => send(sender, &ServerMessage::SharesChanged).await?,
                 Ok(_) => {}
                 Err(RecvError::Lagged(skipped)) => {
                     tracing::debug!("device {device_id}: {skipped} live changes missed, reading the log");
@@ -188,10 +202,7 @@ async fn live(
                 sender.send(Message::Ping(Default::default())).await?;
                 // Also catches revocations made with the admin command, which cannot reach this process.
                 let device = device_id.to_owned();
-                let active: bool = state
-                    .db
-                    .call(move |c| c.query_row("SELECT revoked = 0 FROM devices WHERE id = ?1", [device], |r| r.get(0)))
-                    .await?;
+                let active = state.db.call(move |c| api::device_active(c, &device)).await?;
                 if !active {
                     return close(sender, CLOSE_REVOKED, "revoked").await;
                 }

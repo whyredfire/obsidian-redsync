@@ -5,6 +5,7 @@ This folder is for working on Red Sync. To use it, see the [README](../README.md
 - [Architecture](architecture.md): how devices, the server, and R2 fit together, and how a change travels.
 - [Test bench](testing.md): real Obsidian devices in containers, the suites, and running them side by side.
 - [Linux client](linux-client.md): how the client without Obsidian reuses the plug-in's synchronisation code.
+- [Shared folders](shared-folders.md): one folder of a vault for a Linux client, as a vault of its own on the server.
 
 ## The repository
 

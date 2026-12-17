@@ -41,3 +41,8 @@ Chosen per vault when it is created. The passphrase is stretched (PBKDF2, 600,00
 - A key check stored with the vault tells a device whether a passphrase is right.
 
 A setup link for a new device carries a one-time key; the passphrase, sealed with it, waits on the server for up to 15 minutes and is handed over once. `server/src/export.rs` mirrors `plugin/src/crypto.ts`; the fixture in `server/tests/fixtures/` (from `plugin/scripts/fixture.ts`) keeps the two in step.
+
+## Shared folders
+
+A folder of a vault can be shared with a Linux device, which then synchronises that folder and nothing else. On the server, the folder is a vault of its own, with its own key, devices, and history; Obsidian devices run one engine for the vault and one for each shared folder, and the vault's engine leaves those folders alone. The design, including roles, seals, renames, and old devices, is in [Shared folders](shared-folders.md).
+

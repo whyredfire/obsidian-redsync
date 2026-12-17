@@ -85,21 +85,35 @@ fn user_list(c: &Connection) -> Result<String> {
         let (id, name, quota, removed, used): (String, String, i64, Option<i64>, i64) = row?;
         let state = if removed.is_some() { "  (removed)" } else { "" };
         out += &format!("{name}: {} of {}{state}\n", format_size(used), format_size(quota));
-        let mut vaults = c.prepare("SELECT id, name, head_seq FROM vaults WHERE user_id = ?1 ORDER BY created_at")?;
-        for vault in vaults.query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
-            let (vault_id, vault_name, head) = vault?;
-            out += &format!("  vault {vault_name} ({vault_id}), {head} changes\n");
-            let mut devices = c.prepare("SELECT id, name, last_seen, revoked FROM devices WHERE vault_id = ?1 ORDER BY created_at")?;
+        // Shared folders under the vault they belong to; the server cannot read their folder's name.
+        let mut vaults = c.prepare(
+            "SELECT v.id, v.name, v.head_seq, v.parent_id IS NOT NULL FROM vaults v
+             LEFT JOIN vaults p ON p.id = v.parent_id
+             WHERE v.user_id = ?1 AND v.removed_at IS NULL ORDER BY COALESCE(p.created_at, v.created_at), v.parent_id IS NOT NULL, v.created_at",
+        )?;
+        for vault in vaults.query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?)))? {
+            let (vault_id, vault_name, head, shared) = vault?;
+            out += &if shared {
+                format!("    shared folder ({vault_id}), {head} changes\n")
+            } else {
+                format!("  vault {vault_name} ({vault_id}), {head} changes\n")
+            };
+            let mut devices = c.prepare("SELECT id, name, last_seen, revoked, role FROM devices WHERE vault_id = ?1 ORDER BY created_at")?;
             for device in devices.query_map([&vault_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, bool>(3)?))
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, bool>(3)?, r.get::<_, String>(4)?))
             })? {
-                let (device_id, device_name, last_seen, revoked) = device?;
+                let (device_id, device_name, last_seen, revoked, role) = device?;
                 let seen = match last_seen {
                     Some(t) => format!("last seen {} min ago", (now_ms() - t) / 60_000),
                     None => "never connected".into(),
                 };
-                let revoked = if revoked { ", revoked" } else { "" };
-                out += &format!("    device {device_name} ({device_id}), {seen}{revoked}\n");
+                let revoked = match (revoked, role.as_str()) {
+                    (true, _) => ", revoked",
+                    (false, "limited") => ", synchronises only",
+                    _ => "",
+                };
+                let indent = if shared { "      " } else { "    " };
+                out += &format!("{indent}device {device_name} ({device_id}), {seen}{revoked}\n");
             }
         }
     }

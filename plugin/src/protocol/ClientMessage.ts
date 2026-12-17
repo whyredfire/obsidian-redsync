@@ -12,7 +12,12 @@ epoch: string | null, since: number, protocol: number,
 /**
  * The plug-in's version; 0.2.0, the one release speaking protocol 3 that does not send it, is assumed.
  */
-plugin: string, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping", 
+plugin: string, 
+/**
+ * The device keeps shared folders out of this vault's synchronisation (see docs/shared-folders.md). Devices
+ * that do not may not connect to a vault that has shares, nor be there when the first is created.
+ */
+shares: boolean, } | { "type": "commit", req: string, ops: Array<CommitOp>, } | { "type": "ping", 
 /**
  * The last change the device has applied; plug-ins before 0.2.2 send none.
  */

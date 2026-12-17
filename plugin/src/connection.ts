@@ -20,6 +20,8 @@ export interface Account {
     token: string;
     /** This plug-in's version, which the server checks against the versions it supports. */
     plugin: string;
+    /** This device keeps shared folders out of the vault's synchronisation (docs/shared-folders.md). */
+    shares?: boolean;
 }
 
 export class ServerError extends Error {
@@ -202,6 +204,7 @@ export class Socket {
                 since: cursor.seq,
                 protocol: PROTOCOL_VERSION,
                 plugin: this.account.plugin,
+                shares: this.account.shares ?? false,
             });
         };
         ws.onmessage = (event) => {

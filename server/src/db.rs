@@ -120,7 +120,15 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
         "pruned_seq",
         "INTEGER NOT NULL DEFAULT 0",
         "UPDATE vaults SET pruned_seq = COALESCE((SELECT MIN(seq) - 1 FROM versions WHERE vault_id = vaults.id), head_seq);",
-    )
+    )?;
+    // Shared folders (docs/shared-folders.md): a share is a vault with a parent, its folder and passphrase sealed for the parent.
+    add("vaults", "parent_id", "TEXT", "")?;
+    add("vaults", "seal", "TEXT", "")?;
+    add("vaults", "removed_at", "INTEGER", "")?;
+    add("devices", "role", "TEXT NOT NULL DEFAULT 'full'", "")?;
+    add("devices", "parent_device_id", "TEXT", "")?;
+    add("devices", "shares", "INTEGER NOT NULL DEFAULT 0", "")?;
+    add("enrolments", "limited", "INTEGER NOT NULL DEFAULT 0", "")
 }
 
 pub fn now_ms() -> i64 {

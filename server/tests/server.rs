@@ -291,6 +291,10 @@ async fn connect(address: &str, device: &Joined, epoch: Option<&str>, since: i64
 }
 
 async fn connect_as(address: &str, device: &Joined, epoch: Option<&str>, since: i64, plugin: &str) -> Socket {
+    hello(address, device, epoch, since, plugin, false).await
+}
+
+async fn hello(address: &str, device: &Joined, epoch: Option<&str>, since: i64, plugin: &str, shares: bool) -> Socket {
     let (mut socket, _) = connect_async(format!("ws://{address}/v1/ws")).await.unwrap();
     let hello = ClientMessage::Hello {
         vault: device.vault.id.clone(),
@@ -299,6 +303,7 @@ async fn connect_as(address: &str, device: &Joined, epoch: Option<&str>, since: 
         since,
         protocol: PROTOCOL_VERSION,
         plugin: plugin.into(),
+        shares,
     };
     socket.send(Message::Text(serde_json::to_string(&hello).unwrap().into())).await.unwrap();
     socket
@@ -556,4 +561,153 @@ async fn a_lost_database_is_rebuilt_from_snapshots() {
     assert_ne!(after.epoch, before.epoch);
     assert_eq!(restored.get_blob(&laptop, "a").await, (StatusCode::OK, b"hello".to_vec()));
     let _ = &bench.dir;
+}
+
+async fn serve(bench: &Bench) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = bench.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    address
+}
+
+/// Connects as a device that supports shared folders, and waits for the welcome.
+async fn welcome(address: &str, device: &Joined) -> Socket {
+    let mut socket = hello(address, device, None, 0, config::OLDEST_PLUGIN, true).await;
+    assert!(matches!(next(&mut socket).await, Ok(ServerMessage::Welcome { .. })));
+    socket
+}
+
+fn share_body(seal: &str) -> Value {
+    json!({ "encrypted": false, "kdfSalt": null, "keyCheck": null, "seal": seal })
+}
+
+#[tokio::test]
+async fn a_shared_folder_is_reached_only_with_its_own_keys() {
+    let bench = bench().await;
+    let address = serve(&bench).await;
+    let laptop = bench.new_vault("me").await;
+    let phone = bench.join(&laptop, "Phone").await;
+    let vault = laptop.vault.id.clone();
+    let shares = format!("/v1/vaults/{vault}/shares");
+
+    // Devices that have not said they keep shared folders apart would sync them through the vault as well.
+    let (status, error) = bench.call(Method::POST, &shares, Some(&laptop.token), Some(share_body("seal"))).await;
+    assert_eq!((status, error["error"].as_str()), (StatusCode::CONFLICT, Some("outdated")));
+    assert!(error["message"].as_str().unwrap().contains("Laptop, Phone"), "{error}");
+    let mut laptop_socket = welcome(&address, &laptop).await;
+    let _phone_socket = welcome(&address, &phone).await;
+
+    let (status, member) = bench.call(Method::POST, &shares, Some(&laptop.token), Some(share_body("seal"))).await;
+    assert_eq!(status, StatusCode::OK, "{member}");
+    let member: Joined = serde_json::from_value(member).unwrap();
+    let share = member.vault.id.clone();
+    assert_eq!(next(&mut laptop_socket).await, Ok(ServerMessage::SharesChanged));
+    let (_, listed) = bench.call(Method::GET, &shares, Some(&phone.token), None).await;
+    assert_eq!((listed[0]["id"].as_str(), listed[0]["seal"].as_str()), (Some(share.as_str()), Some("seal")));
+
+    // A device without support for shared folders is now refused.
+    let mut old = connect(&address, &phone, None, 0).await;
+    assert_eq!(next(&mut old).await, Err(4000));
+
+    // The phone joins the share without a link; asking again replaces its token.
+    let members = format!("/v1/vaults/{share}/members");
+    let (status, first) = bench.call(Method::POST, &members, Some(&phone.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let first: Joined = serde_json::from_value(first).unwrap();
+    let (_, again) = bench.call(Method::POST, &members, Some(&phone.token), None).await;
+    let phone_member: Joined = serde_json::from_value(again).unwrap();
+    assert_eq!(phone_member.device_id, first.device_id);
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&first.token), None).await.0, StatusCode::UNAUTHORIZED);
+
+    // A Linux client joins with a link from a member, and may only synchronise.
+    let (status, enrolment) = bench.call(Method::POST, &format!("/v1/vaults/{share}/enrolments"), Some(&member.token), Some(json!({ "limited": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let join = json!({ "code": enrolment["code"], "deviceName": "Agents" });
+    let (_, cli) = bench.call(Method::POST, &format!("/v1/vaults/{share}/devices"), None, Some(join)).await;
+    let cli: Joined = serde_json::from_value(cli).unwrap();
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&cli.token), None).await.0, StatusCode::OK);
+    for (method, uri) in [
+        (Method::GET, format!("/v1/vaults/{vault}/files")),
+        (Method::GET, shares.clone()),
+    ] {
+        assert_eq!(bench.call(method, &uri, Some(&cli.token), None).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    for (method, uri) in [
+        (Method::POST, format!("/v1/vaults/{share}/enrolments")),
+        (Method::GET, format!("/v1/vaults/{share}/devices")),
+        (Method::DELETE, format!("/v1/vaults/{share}/devices/{}", member.device_id)),
+        (Method::POST, format!("/v1/vaults/{share}/shares")),
+        (Method::POST, format!("/v1/vaults/{vault}/members")),
+    ] {
+        assert_eq!(bench.call(method, &uri, Some(&cli.token), Some(share_body("x"))).await.0, StatusCode::FORBIDDEN, "{uri}");
+    }
+    // Members manage the share's devices, but not the shares of the vault.
+    assert_eq!(bench.call(Method::GET, &shares, Some(&member.token), None).await.0, StatusCode::NOT_FOUND);
+    let (status, devices) = bench.call(Method::GET, &format!("/v1/vaults/{share}/devices"), Some(&member.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let roles: Vec<_> = devices.as_array().unwrap().iter().map(|d| d["role"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(roles, ["member", "member", "limited"]);
+    // A link to the share itself makes a limited device even when not asked for one.
+    let (_, enrolment) = bench.call(Method::POST, &format!("/v1/vaults/{share}/enrolments"), Some(&member.token), None).await;
+    let join = json!({ "code": enrolment["code"], "deviceName": "Other" });
+    let (_, other) = bench.call(Method::POST, &format!("/v1/vaults/{share}/devices"), None, Some(join)).await;
+    let other: Joined = serde_json::from_value(other).unwrap();
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/devices"), Some(&other.token), None).await.0, StatusCode::FORBIDDEN);
+
+    // Renaming the folder replaces the seal.
+    let (status, _) = bench.call(Method::PATCH, &format!("{shares}/{share}"), Some(&phone.token), Some(json!({ "seal": "moved" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bench.call(Method::GET, &shares, Some(&laptop.token), None).await.1[0]["seal"], "moved");
+
+    // Disconnecting the laptop disconnects its member too; the Linux client keeps working.
+    let (status, _) = bench.call(Method::DELETE, &format!("/v1/vaults/{vault}/devices/{}", laptop.device_id), Some(&phone.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&member.token), None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&phone_member.token), None).await.0, StatusCode::OK);
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&cli.token), None).await.0, StatusCode::OK);
+
+    // A share cannot hold another.
+    let (status, _) = bench.call(Method::POST, &format!("/v1/vaults/{share}/shares"), Some(&phone_member.token), Some(share_body("x"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Stopping the share disconnects every device of it.
+    let mut cli_socket = welcome(&address, &cli).await;
+    let (status, _) = bench.call(Method::DELETE, &format!("{shares}/{share}"), Some(&phone.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next(&mut cli_socket).await, Err(4003));
+    assert_eq!(bench.call(Method::GET, &format!("/v1/vaults/{share}/files"), Some(&cli.token), None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(bench.call(Method::GET, &shares, Some(&phone.token), None).await.1, json!([]));
+    assert_eq!(bench.call(Method::POST, &members, Some(&phone.token), None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn shared_folders_survive_a_restore_and_stopped_ones_do_not_return() {
+    let bench = bench().await;
+    let address = serve(&bench).await;
+    let laptop = bench.new_vault("me").await;
+    let _socket = welcome(&address, &laptop).await;
+    let shares = format!("/v1/vaults/{}/shares", laptop.vault.id);
+    let mut members = Vec::new();
+    for seal in ["kept", "stopped"] {
+        let (_, member) = bench.call(Method::POST, &shares, Some(&laptop.token), Some(share_body(seal))).await;
+        let member: Joined = serde_json::from_value(member).unwrap();
+        bench.put_blob(&member, "a", b"hello").await;
+        bench.commit(&member, "r1", vec![op("note.md", 0, Some("a"))]).await;
+        members.push(member);
+    }
+    bench.put_blob(&laptop, "b", b"main").await;
+    bench.commit(&laptop, "r1", vec![op("main.md", 0, Some("b"))]).await;
+    blobs::upload_pending(&bench.state).await.unwrap();
+    assert_eq!(snapshots::run(&bench.state).await.unwrap(), 3);
+    bench.call(Method::DELETE, &format!("{shares}/{}", members[1].vault.id), Some(&laptop.token), None).await;
+
+    let new_disk = tempfile::tempdir().unwrap();
+    snapshots::restore(&config(new_disk.path()), bench.store.as_ref()).await.unwrap();
+    let state = State::new(config(new_disk.path()), db::Db::open(&new_disk.path().join("redsync.db")).unwrap(), bench.store.clone());
+    let restored = Bench { app: router(state.clone()), state, store: bench.store.clone(), dir: new_disk };
+    assert_eq!(restored.listing(&members[0]).await.files.len(), 1, "the member's token still works");
+    let (status, _) = restored.call(Method::GET, &format!("/v1/vaults/{}/files", members[1].vault.id), Some(&members[1].token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let _ = (&bench.dir, &restored.dir);
 }

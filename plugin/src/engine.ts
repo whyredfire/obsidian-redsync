@@ -68,6 +68,8 @@ export interface EngineHooks {
     status(status: Status): void;
     /** The server refused this device: revoked, or its owner removed. */
     revoked(): void;
+    /** The vault's shared folders changed on the server. */
+    sharesChanged?(): void;
 }
 
 export class SyncEngine {
@@ -101,15 +103,23 @@ export class SyncEngine {
     private unsupported = false;
     /** The state last reported, to record changes of it. */
     private reported?: Status["state"];
+    /** Stopped (a shared folder renamed or let go, sync paused): what was under way fails, and is not worth reporting. */
+    private stopped = false;
     /** Downloads started a few files ahead of the one being applied. */
     private prefetched = new Map<string, Promise<ArrayBuffer>>();
 
     constructor(
         private readonly app: App,
-        private readonly account: Account,
+        readonly account: Account,
         private readonly state: SyncState,
         private readonly codec: Codec,
         private readonly hooks: EngineHooks,
+        /**
+         * Whether a path of the vault is this engine's to synchronise. With shared folders, each folder is synchronised
+         * by an engine of its own and the vault's engine leaves it alone (docs/shared-folders.md). Read at every use, as
+         * the folders can change while running.
+         */
+        private readonly owns: (path: string) => boolean = () => true,
     ) {
         this.server = new Server(account);
         this.epoch = state.cursor.epoch;
@@ -140,6 +150,9 @@ export class SyncEngine {
                         this.hooks.log("The server's history changed; comparing every file with it.");
                         this.enqueue(() => this.reconcile());
                         break;
+                    case "sharesChanged":
+                        this.hooks.sharesChanged?.();
+                        break;
                 }
                 this.report();
             },
@@ -168,6 +181,7 @@ export class SyncEngine {
     }
 
     stop(): void {
+        this.stopped = true;
         this.socket.stop();
         for (const { timer } of this.debounced.values()) window.clearTimeout(timer);
         this.debounced.clear();
@@ -222,6 +236,7 @@ export class SyncEngine {
     }
 
     private touch(path: string): void {
+        if (!this.owns(path)) return;
         const now = Date.now();
         const previous = this.debounced.get(path);
         window.clearTimeout(previous?.timer);
@@ -275,6 +290,7 @@ export class SyncEngine {
                 await task();
                 this.failedSteps = 0;
             } catch (error) {
+                if (this.stopped) return;
                 this.hooks.log(`Synchronisation step failed: ${String(error)}`);
                 if (error instanceof Error && error.stack) this.hooks.debug(error.stack);
                 // Losing the connection is shown as offline, and retried once it is back.
@@ -294,6 +310,8 @@ export class SyncEngine {
     }
 
     private report(): void {
+        // A stopped engine's last steps finish after it was replaced; its status is no longer anyone's.
+        if (this.stopped) return;
         const pending = this.running + this.waiting.size + this.debounced.size;
         const status: Status = this.unsupported
             ? { state: "stopped", reason: "Update Red Sync on this device and the server." }
@@ -315,12 +333,15 @@ export class SyncEngine {
     /** Finds files changed while Obsidian was closed. */
     private async scan(): Promise<void> {
         for (const file of this.app.vault.getFiles()) {
+            if (!this.owns(file.path)) continue;
             const entry = this.state.get(file.path);
             if (!entry || entry.blobId === null || entry.mtime !== file.stat.mtime || entry.size !== file.stat.size) {
                 this.waiting.add(file.path);
             }
         }
-        for (const folder of this.app.vault.getAllFolders()) if (!this.state.get(`${folder.path}/`)?.blobId) this.waiting.add(`${folder.path}/`);
+        for (const folder of this.app.vault.getAllFolders()) {
+            if (this.owns(`${folder.path}/`) && !this.state.get(`${folder.path}/`)?.blobId) this.waiting.add(`${folder.path}/`);
+        }
         const missing = [...this.state.files].filter(([path, entry]) => entry.blobId !== null && !this.exists(path));
         this.hooks.debug(`Start-up scan: ${this.waiting.size} changed while Obsidian was closed, ${missing.length} missing.`);
         if (this.massDeletion(missing.length)) {
@@ -373,7 +394,7 @@ export class SyncEngine {
 
     /** The commit for a changed path; null when the path matches the last sync. */
     private async prepare(path: string): Promise<Prepared | null> {
-        if (isOutside(path)) return null;
+        if (this.skips(path)) return null;
         // shortcut: forgotten when Obsidian restarts, so a refused file is offered once per start; have the server announce its limit if that costs too much.
         const stat = this.app.vault.getFileByPath(path)?.stat;
         if (stat && this.tooLarge.get(path) === stamp(stat)) return null;
@@ -459,7 +480,7 @@ export class SyncEngine {
     private async applyChange(change: Change): Promise<void> {
         const path = await this.pathOf(change.meta);
         // A name this device cannot hold was never here, so its deletion has nothing to do.
-        if (isOutside(path) || (change.blobId === null && !this.canHold(path))) return;
+        if (this.skips(path) || (change.blobId === null && !this.canHold(path))) return;
         const entry = this.state.get(path);
         // Already past this version (learnt from a conflict answer or the listing): replaying it would undo newer changes.
         if (entry && change.version <= entry.version) return;
@@ -556,10 +577,12 @@ export class SyncEngine {
 
     private async detectCaseInsensitive(): Promise<boolean> {
         const adapter = this.app.vault.adapter;
-        const probe = `${this.app.vault.configDir}/red-sync-case-probe`;
+        // Named after the vault, as one engine per shared folder runs beside the vault's.
+        const name = `red-sync-case-probe-${this.account.vaultId.slice(0, 8)}`;
+        const probe = `${this.app.vault.configDir}/${name}`;
         try {
             await adapter.write(probe, "");
-            return await adapter.exists(`${this.app.vault.configDir}/RED-SYNC-CASE-PROBE`, false);
+            return await adapter.exists(`${this.app.vault.configDir}/${name.toUpperCase()}`, false);
         } catch {
             return false;
         } finally {
@@ -622,11 +645,11 @@ export class SyncEngine {
         const deletedHere: [string, FileEntry][] = [];
         const paths = await Promise.all(listing.files.map((file) => this.pathOf(file.meta)));
         // Files missing here (all of them on a new device) are downloaded a few ahead, as when catching up.
-        const missing = listing.files.filter((file, i) => file.blobId !== null && !isFolder(paths[i]) && !isOutside(paths[i]) && !this.exists(paths[i]));
+        const missing = listing.files.filter((file, i) => file.blobId !== null && !isFolder(paths[i]) && !this.skips(paths[i]) && !this.exists(paths[i]));
         let next = 0;
         for (const [i, file] of listing.files.entries()) {
             const path = paths[i];
-            if (isOutside(path)) continue;
+            if (this.skips(path)) continue;
             if (file === missing[next]) {
                 this.prefetch(missing.slice(next, next + PARALLEL_UPLOADS).map((f) => f.blobId));
                 next++;
@@ -662,7 +685,7 @@ export class SyncEngine {
         // What the server does not know: upload it as new.
         const here = [...this.app.vault.getFiles().map((file) => file.path), ...this.app.vault.getAllFolders().map((folder) => `${folder.path}/`)];
         for (const path of here) {
-            if (seen.has(path)) continue;
+            if (seen.has(path) || !this.owns(path)) continue;
             if (this.state.get(path)) await this.state.remove(path);
             this.waiting.add(path);
         }
@@ -695,6 +718,11 @@ export class SyncEngine {
         } catch {
             return false;
         }
+    }
+
+    /** Paths this engine leaves alone: files outside the vault, and those another engine synchronises. */
+    private skips(path: string): boolean {
+        return isOutside(path) || !this.owns(path);
     }
 
     private exists(path: string): boolean {

@@ -20,6 +20,10 @@ The type check (`bun run check`) compiles the shared code against this file, so 
 
 `cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, and `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected).
 
+`watch` and `sync` take several folders, and a folder whose subfolders were joined (as a link for several [shared folders](shared-folders.md) makes) stands for all of them. Each folder gets its own engine, state, and lock, in one process; a folder whose device is disconnected stops on its own, and the process exits 3 only when none is left.
+
+The client does not keep shared folders apart itself: it says so when connecting (`shares: false`), so a vault with shared folders refuses it as a whole-vault device. Joined to a shared folder, it is an ordinary device of that folder's vault.
+
 ## The folder
 
 - Names starting with a dot are not part of the vault, as in Obsidian: `.obsidian`, `.git`, editors' temporary files.

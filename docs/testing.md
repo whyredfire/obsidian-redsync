@@ -29,11 +29,12 @@ bun run sync:encrypted     # the same, set up through the dialogues with end-to-
 bun run fuzz -- --seed 7   # random use of A and B with network loss; --safe: no renames or deletions, and no line is lost
 bun run drill              # the server loses its database and is restored from a snapshot
 bun run cli                # A and the Linux client C (cli:encrypted: with encryption)
+bun run shares             # shared folders: A shares, B follows, C joins only the folder (shares:encrypted)
 
 docker compose --profile parallel up -d && bun run all   # everything, side by side on three lanes (about 3 minutes)
 ```
 
-`bun run all` runs `sync`, `sync --encrypted`, fuzz seeds 1, 2, 3, and 5 (`--seeds 1,4` for others), and both client suites, longest first, then the drill on its own, since it restarts the server. Each suite's output is printed in one piece when it ends.
+`bun run all` runs `sync`, `sync --encrypted`, fuzz seeds 1, 2, 3, and 5 (`--seeds 1,4` for others), both client suites, and both shared-folder suites, longest first, then the drill on its own, since it restarts the server. Each suite's output is printed in one piece when it ends.
 
 A fuzz failure prints its seed; run it again with that seed to repeat the same steps.
 

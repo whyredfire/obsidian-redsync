@@ -325,13 +325,15 @@ pub async fn evict(state: &AppState) -> Result<usize> {
     Ok(count)
 }
 
-/// Deletes everything of users removed more than REMOVED_USER_GRACE_MS ago: R2 first, so a failure is retried.
+/// Deletes everything of users removed, and shared folders stopped, more than REMOVED_USER_GRACE_MS ago: R2 first,
+/// so a failure is retried.
 async fn purge_removed_users(state: &AppState, now: i64) -> Result<()> {
     let cutoff = now - REMOVED_USER_GRACE_MS;
     let vaults: Vec<String> = state
         .db
         .call(move |c| {
-            c.prepare("SELECT v.id FROM vaults v JOIN users u ON u.id = v.user_id WHERE u.removed_at < ?1")?
+            // Stopped shared folders go after the same grace period as removed users.
+            c.prepare("SELECT v.id FROM vaults v JOIN users u ON u.id = v.user_id WHERE u.removed_at < ?1 OR v.removed_at < ?1")?
                 .query_map([cutoff], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })

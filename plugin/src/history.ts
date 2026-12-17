@@ -20,7 +20,7 @@ export class HistoryModal extends Modal {
     async onOpen(): Promise<void> {
         const status = this.contentEl.createEl("p", { text: "Loading…" });
         try {
-            const [versions, devices] = await Promise.all([this.plugin.engine!.versions(this.path), this.devices()]);
+            const [versions, devices] = await Promise.all([this.engine().versions(this.path), this.devices()]);
             status.setText(versions.length ? "Changes from the last 30 days, newest first." : "No changes in the last 30 days.");
             versions.forEach((version, i) => this.show(version, i === 0, devices));
         } catch (error) {
@@ -28,9 +28,15 @@ export class HistoryModal extends Modal {
         }
     }
 
+    /** The engine of the vault or shared folder the file is in: each has its own history. */
+    private engine() {
+        const engine = this.plugin.engineFor(this.path);
+        if (!engine) throw new Error("Red Sync is not running.");
+        return engine;
+    }
+
     private show(version: VersionEntry, current: boolean, devices: Map<string, string>): void {
-        const settings = this.plugin.deviceSettings!;
-        const from = version.deviceId === settings.deviceId ? "this device" : (devices.get(version.deviceId) ?? "a removed device");
+        const from = version.deviceId === this.engine().account.deviceId ? "this device" : (devices.get(version.deviceId) ?? "a removed device");
         const what = version.blobId === null ? "Deleted" : current ? "Current version" : "Saved";
         const setting = new Setting(this.contentEl).setName(new Date(version.createdAt).toLocaleString()).setDesc(`${what}, from ${from}`);
         const blobId = version.blobId;
@@ -39,7 +45,7 @@ export class HistoryModal extends Modal {
             setting.addButton((button) =>
                 button.setButtonText("Show").onClick(() =>
                     this.attempt(async () => {
-                        const text = toText(await this.plugin.engine!.versionData(blobId));
+                        const text = toText(await this.engine().versionData(blobId));
                         new TextModal(this.app, setting.nameEl.getText(), text).open();
                     }),
                 ),
@@ -49,7 +55,7 @@ export class HistoryModal extends Modal {
         setting.addButton((button) =>
             button.setButtonText("Restore").onClick(() =>
                 this.attempt(async () => {
-                    await this.plugin.engine!.restore(this.path, await this.plugin.engine!.versionData(blobId));
+                    await this.engine().restore(this.path, await this.engine().versionData(blobId));
                     new Notice(`Red Sync: restored ${this.path} as it was on ${setting.nameEl.getText()}.`);
                     this.close();
                 }),
@@ -67,8 +73,8 @@ export class HistoryModal extends Modal {
 
     /** Device names by ID; the history only records IDs. */
     private async devices(): Promise<Map<string, string>> {
-        const settings = this.plugin.deviceSettings!;
-        const list = await call<DeviceInfo[]>(settings.serverUrl, "GET", `/vaults/${settings.vaultId}/devices`, { token: this.plugin.token()! });
+        const { serverUrl, vaultId, token } = this.engine().account;
+        const list = await call<DeviceInfo[]>(serverUrl, "GET", `/vaults/${vaultId}/devices`, { token });
         return new Map(list.map((device) => [device.id, device.name]));
     }
 

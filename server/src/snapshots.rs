@@ -38,6 +38,11 @@ pub struct SnapshotVault {
     pub encrypted: bool,
     pub kdf_salt: Option<String>,
     pub key_check: Option<String>,
+    /// For a shared folder: the vault it belongs to, and its folder and passphrase sealed with that vault's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -60,6 +65,16 @@ pub struct SnapshotDevice {
     pub created_at: i64,
     pub last_seen: Option<i64>,
     pub revoked: bool,
+    #[serde(default = "full_role")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_device_id: Option<String>,
+    #[serde(default)]
+    pub shares: bool,
+}
+
+fn full_role() -> String {
+    "full".into()
 }
 
 fn snapshot_prefix(vault: &str) -> ObjectPath {
@@ -73,7 +88,7 @@ pub async fn run(state: &AppState) -> Result<usize> {
         .call(|c| {
             c.prepare(
                 "SELECT v.id FROM vaults v JOIN users u ON u.id = v.user_id
-                 WHERE v.head_seq > v.snapshot_seq AND u.removed_at IS NULL",
+                 WHERE v.head_seq > v.snapshot_seq AND u.removed_at IS NULL AND v.removed_at IS NULL",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -101,7 +116,7 @@ fn read_snapshot(c: &Connection, vault_id: &str, now: i64) -> Result<Snapshot> {
         params![now, vault_id],
     )?;
     let vault = c.query_row(
-        "SELECT id, user_id, name, created_at, encrypted, kdf_salt, key_check FROM vaults WHERE id = ?1",
+        "SELECT id, user_id, name, created_at, encrypted, kdf_salt, key_check, parent_id, seal FROM vaults WHERE id = ?1",
         [vault_id],
         |r| {
             Ok(SnapshotVault {
@@ -113,6 +128,8 @@ fn read_snapshot(c: &Connection, vault_id: &str, now: i64) -> Result<Snapshot> {
                 encrypted: r.get(4)?,
                 kdf_salt: r.get(5)?,
                 key_check: r.get(6)?,
+                parent_id: r.get(7)?,
+                seal: r.get(8)?,
             })
         },
     )?;
@@ -120,7 +137,7 @@ fn read_snapshot(c: &Connection, vault_id: &str, now: i64) -> Result<Snapshot> {
         Ok(SnapshotUser { id: r.get(0)?, name: r.get(1)?, quota_bytes: r.get(2)?, created_at: r.get(3)?, removed_at: r.get(4)? })
     })?;
     let devices = c
-        .prepare("SELECT id, name, token_hash, created_at, last_seen, revoked FROM devices WHERE vault_id = ?1")?
+        .prepare("SELECT id, name, token_hash, created_at, last_seen, revoked, role, parent_device_id, shares FROM devices WHERE vault_id = ?1")?
         .query_map([vault_id], |r| {
             let hash: Vec<u8> = r.get(2)?;
             Ok(SnapshotDevice {
@@ -130,6 +147,9 @@ fn read_snapshot(c: &Connection, vault_id: &str, now: i64) -> Result<Snapshot> {
                 created_at: r.get(3)?,
                 last_seen: r.get(4)?,
                 revoked: r.get(5)?,
+                role: r.get(6)?,
+                parent_device_id: r.get(7)?,
+                shares: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -190,9 +210,21 @@ pub async fn restore(config: &Config, store: &dyn ObjectStore) -> Result<String>
         )?;
         let vault = &snapshot.vault;
         tx.execute(
-            "INSERT INTO vaults(id, user_id, name, created_at, epoch, head_seq, snapshot_seq, pruned_seq, encrypted, kdf_salt, key_check)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8, ?9)",
-            params![vault.id, vault.user_id, vault.name, vault.created_at, random_id(), vault.seq, vault.encrypted, vault.kdf_salt, vault.key_check],
+            "INSERT INTO vaults(id, user_id, name, created_at, epoch, head_seq, snapshot_seq, pruned_seq, encrypted, kdf_salt, key_check, parent_id, seal)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                vault.id,
+                vault.user_id,
+                vault.name,
+                vault.created_at,
+                random_id(),
+                vault.seq,
+                vault.encrypted,
+                vault.kdf_salt,
+                vault.key_check,
+                vault.parent_id,
+                vault.seal
+            ],
         )?;
         for device in &snapshot.devices {
             let hash: Vec<u8> = (0..device.token_hash.len())
@@ -200,8 +232,20 @@ pub async fn restore(config: &Config, store: &dyn ObjectStore) -> Result<String>
                 .map(|i| u8::from_str_radix(&device.token_hash[i..i + 2], 16))
                 .collect::<Result<_, _>>()?;
             tx.execute(
-                "INSERT INTO devices(id, vault_id, name, token_hash, created_at, last_seen, revoked) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![device.id, vault.id, device.name, hash, device.created_at, device.last_seen, device.revoked],
+                "INSERT INTO devices(id, vault_id, name, token_hash, created_at, last_seen, revoked, role, parent_device_id, shares)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    device.id,
+                    vault.id,
+                    device.name,
+                    hash,
+                    device.created_at,
+                    device.last_seen,
+                    device.revoked,
+                    device.role,
+                    device.parent_device_id,
+                    device.shares
+                ],
             )?;
         }
         for file in &snapshot.files {

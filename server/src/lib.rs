@@ -23,6 +23,8 @@ pub use api::router;
 pub enum Event {
     Change(protocol::Change),
     Revoked(String),
+    /// The vault's shared folders changed.
+    SharesChanged,
 }
 
 pub struct State {

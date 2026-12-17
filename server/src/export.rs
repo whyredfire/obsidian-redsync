@@ -64,24 +64,65 @@ fn target(out: &Path, path: &str) -> Result<PathBuf> {
     Ok(out.join(relative))
 }
 
-pub async fn export(store: &dyn ObjectStore, vault: &str, out: &Path, passphrase: Option<&str>) -> Result<String> {
+/// What a shared folder's `seal` holds, once opened with the parent vault's key (plugin/src/shares.ts).
+#[derive(serde::Deserialize)]
+struct Seal {
+    path: String,
+    passphrase: Option<String>,
+}
+
+async fn newest_snapshot(store: &dyn ObjectStore, vault: &str) -> Result<Option<(Snapshot, ObjectPath)>> {
     let snapshots: Vec<_> = store.list(Some(&ObjectPath::from(format!("vaults/{vault}/snapshots")))).try_collect().await?;
-    let newest = snapshots
-        .into_iter()
-        .max_by(|a, b| a.location.as_ref().cmp(b.location.as_ref()))
-        .with_context(|| format!("no snapshot of vault {vault}"))?;
-    let snapshot: Snapshot = serde_json::from_slice(&store.get(&newest.location).await?.bytes().await?)?;
-    let key = if snapshot.vault.encrypted {
-        let passphrase = passphrase.context("the vault is encrypted: set REDSYNC_PASSPHRASE")?;
-        let (salt, check) = (snapshot.vault.kdf_salt.as_deref(), snapshot.vault.key_check.as_deref());
-        Some(VaultKey::derive(passphrase, salt.context("no kdfSalt")?, check.context("no keyCheck")?)?)
-    } else {
-        None
-    };
+    let Some(newest) = snapshots.into_iter().max_by(|a, b| a.location.as_ref().cmp(b.location.as_ref())) else { return Ok(None) };
+    let snapshot = serde_json::from_slice(&store.get(&newest.location).await?.bytes().await?)?;
+    Ok(Some((snapshot, newest.location)))
+}
+
+fn key_for(snapshot: &Snapshot, passphrase: Option<&str>) -> Result<Option<VaultKey>> {
+    if !snapshot.vault.encrypted {
+        return Ok(None);
+    }
+    let passphrase = passphrase.context("the vault is encrypted: set REDSYNC_PASSPHRASE")?;
+    let (salt, check) = (snapshot.vault.kdf_salt.as_deref(), snapshot.vault.key_check.as_deref());
+    Ok(Some(VaultKey::derive(passphrase, salt.context("no kdfSalt")?, check.context("no keyCheck")?)?))
+}
+
+/// Writes a vault's newest snapshot under `out`, then each of its shared folders into its folder, so the export is
+/// the vault as its devices see it.
+pub async fn export(store: &dyn ObjectStore, vault: &str, out: &Path, passphrase: Option<&str>) -> Result<String> {
+    let (snapshot, location) = newest_snapshot(store, vault).await?.with_context(|| format!("no snapshot of vault {vault}"))?;
+    let key = key_for(&snapshot, passphrase)?;
+    let mut written = write_files(store, &snapshot, out, key.as_ref()).await?;
+    let mut report = Vec::new();
+    // Shares are found by their snapshots: a share's points at its parent.
+    let vaults = store.list_with_delimiter(Some(&ObjectPath::from("vaults"))).await?;
+    for prefix in vaults.common_prefixes {
+        let Some(id) = prefix.filename() else { continue };
+        let Some((share, _)) = newest_snapshot(store, id).await? else { continue };
+        let (Some(parent), Some(seal)) = (&share.vault.parent_id, &share.vault.seal) else { continue };
+        if parent != vault {
+            continue;
+        }
+        let seal: Seal = match &key {
+            Some(key) => serde_json::from_slice(&key.open(&STANDARD.decode(seal)?)?)?,
+            None => serde_json::from_str(seal)?,
+        };
+        let folder = target(out, &seal.path)?;
+        let share_key = key_for(&share, seal.passphrase.as_deref())?;
+        let count = write_files(store, &share, &folder, share_key.as_ref()).await?;
+        report.push(format!("{count} in shared folder {}", seal.path));
+        written += count;
+    }
+    let shares = if report.is_empty() { String::new() } else { format!(" ({})", report.join(", ")) };
+    Ok(format!("Wrote {written} files of vault '{}' to {}{shares} (snapshot {location}).", snapshot.vault.name, out.display()))
+}
+
+async fn write_files(store: &dyn ObjectStore, snapshot: &Snapshot, out: &Path, key: Option<&VaultKey>) -> Result<usize> {
+    let vault = &snapshot.vault.id;
     let mut written = 0;
     for file in &snapshot.files {
         let Some(blob) = &file.blob_id else { continue };
-        let meta: Meta = match &key {
+        let meta: Meta = match key {
             Some(key) => serde_json::from_slice(&key.open(&STANDARD.decode(&file.meta)?)?)?,
             None => serde_json::from_str(&file.meta)?,
         };
@@ -92,7 +133,7 @@ pub async fn export(store: &dyn ObjectStore, vault: &str, out: &Path, passphrase
             continue;
         }
         let data = store.get(&object_path(vault, blob)).await?.bytes().await?;
-        let content = match &key {
+        let content = match key {
             Some(key) => key.open(&data)?,
             None => data.to_vec(),
         };
@@ -103,7 +144,7 @@ pub async fn export(store: &dyn ObjectStore, vault: &str, out: &Path, passphrase
         }
         written += 1;
     }
-    Ok(format!("Wrote {written} files of vault '{}' to {} (snapshot {}).", snapshot.vault.name, out.display(), newest.location))
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -137,7 +178,7 @@ mod tests {
         let snapshot = Snapshot {
             format: 1,
             created_at: 0,
-            vault: SnapshotVault { id: "v".into(), user_id: "u".into(), name: "Notes".into(), created_at: 0, seq: 1, encrypted: false, kdf_salt: None, key_check: None },
+            vault: SnapshotVault { id: "v".into(), user_id: "u".into(), name: "Notes".into(), created_at: 0, seq: 1, encrypted: false, kdf_salt: None, key_check: None, parent_id: None, seal: None },
             user: SnapshotUser { id: "u".into(), name: "me".into(), quota_bytes: 0, created_at: 0, removed_at: None },
             devices: vec![],
             // The folder after the note in it, and an empty one.
@@ -150,6 +191,53 @@ mod tests {
         export(&store, "v", out.path(), None).await.unwrap();
         assert_eq!(std::fs::read(out.path().join("Folder/Note.md")).unwrap(), b"Hello");
         assert!(out.path().join("Empty").is_dir());
+    }
+
+    #[tokio::test]
+    async fn exports_shared_folders_into_their_folder() {
+        use crate::protocol::FileEntry;
+        use crate::snapshots::{SnapshotUser, SnapshotVault};
+        let store = object_store::memory::InMemory::new();
+        let snapshot = |id: &str, parent: Option<&str>, seal: Option<&str>, path: &str| Snapshot {
+            format: 1,
+            created_at: 0,
+            vault: SnapshotVault {
+                id: id.into(),
+                user_id: "u".into(),
+                name: "Notes".into(),
+                created_at: 0,
+                seq: 1,
+                encrypted: false,
+                kdf_salt: None,
+                key_check: None,
+                parent_id: parent.map(Into::into),
+                seal: seal.map(Into::into),
+            },
+            user: SnapshotUser { id: "u".into(), name: "me".into(), quota_bytes: 0, created_at: 0, removed_at: None },
+            devices: vec![],
+            files: vec![FileEntry {
+                path_id: path.into(),
+                version: 1,
+                seq: 1,
+                blob_id: Some("b".into()),
+                meta: serde_json::json!({ "path": path, "mtime": 0, "size": 0 }).to_string(),
+            }],
+        };
+        let seal = serde_json::json!({ "path": "Agents/Project", "passphrase": null }).to_string();
+        for (id, snap) in [
+            ("main", snapshot("main", None, None, "Journal.md")),
+            ("share", snapshot("share", Some("main"), Some(&seal), "Plan.md")),
+            ("other", snapshot("other", Some("elsewhere"), Some(&seal), "Other.md")),
+        ] {
+            store.put(&ObjectPath::from(format!("vaults/{id}/snapshots/0000000000001.json")), serde_json::to_vec(&snap).unwrap().into()).await.unwrap();
+            store.put(&object_path(id, "b"), id.as_bytes().to_vec().into()).await.unwrap();
+        }
+        let out = tempfile::tempdir().unwrap();
+        let report = export(&store, "main", out.path(), None).await.unwrap();
+        assert!(report.contains("1 in shared folder Agents/Project"), "{report}");
+        assert_eq!(std::fs::read(out.path().join("Journal.md")).unwrap(), b"main");
+        assert_eq!(std::fs::read(out.path().join("Agents/Project/Plan.md")).unwrap(), b"share");
+        assert!(!out.path().join("Agents/Project/Other.md").exists(), "only this vault's shares");
     }
 
     #[test]

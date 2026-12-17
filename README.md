@@ -16,6 +16,7 @@ Red Sync is a self-hosted alternative to a sync subscription. Changes appear on 
 - **Easy setup for new devices**: scan a QR code; the new device joins with the passphrase, nothing to type.
 - **Desktop and mobile**: Windows, macOS, Linux, iOS, and Android.
 - **Linux without Obsidian**: a program keeps a folder on a server or a Raspberry Pi in sync, for backups, scripts, or AI agents working with your notes.
+- **Shared folders**: give a Linux device, such as a server running AI agents, one folder of your vault and nothing else.
 - **Safe by default**: a vault folder that suddenly looks empty is not passed on as hundreds of deletions; files too large for the server stay on the device instead of blocking the rest.
 - **Your own storage**: Cloudflare R2 keeps every file and a snapshot of each vault, so a lost server is restored from it, or a vault exported as plain files without any server at all.
 
@@ -69,6 +70,25 @@ redsync sync ~/notes                  # or: synchronise once and exit, for scrip
 - To keep it running, use the example service in [`cli/redsync.service`](cli/redsync.service).
 - Names starting with a dot (`.git`, `.obsidian`) are not synchronised. The device's own state is in `.redsync`, and files deleted on other devices go to `.trash`.
 - `--check-all` does what **Check everything again** does in Obsidian.
+
+### Shared folders, for AI agents
+
+A Linux device can synchronise one folder of your vault without seeing anything else in it, for example a server where AI agents write notes that you read on your phone.
+
+1. In Obsidian, right-click the folder (or select several) and choose **Share with a Linux device**, or use **Settings → Red Sync → Shared folders**. Copy the command it shows.
+2. On the Linux device, run it, then keep the folder in sync:
+
+```sh
+redsync join '<link>' ~/code/project/notes
+redsync watch ~/code/project/notes
+```
+
+- Your other Obsidian devices pick up the shared folder by themselves; it stays an ordinary folder of the vault.
+- The Linux device gets a key for that folder only: it cannot read the rest of the vault, create setup links, or disconnect devices.
+- A link for several folders makes one folder for each; `redsync watch` on the folder above them keeps them all in sync in one process. It also takes several folders: `redsync watch ~/a ~/b`.
+- Every Obsidian device must run a version of Red Sync with shared folders before the first folder is shared; settings name any that do not.
+- **Stop sharing** disconnects the folder's Linux devices, which keep the notes they have. Moving a note into or out of a shared folder starts its history again.
+- Add `.redsync/` to the project's `.gitignore`: it holds the folder's key.
 
 ## Troubleshooting
 
