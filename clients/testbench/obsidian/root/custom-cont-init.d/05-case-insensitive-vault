@@ -1,0 +1,10 @@
+#!/usr/bin/with-contenv bash
+# Device B (the plug-in at /opt/red-sync): make the vault case-insensitive while it is still empty, then link the plug-in in.
+[ -d /opt/red-sync ] || exit 0
+if [ -z "$(ls -A /config/vault)" ]; then
+  chattr +F /config/vault
+fi
+mkdir -p /config/vault/.obsidian/plugins
+ln -sfn /opt/red-sync /config/vault/.obsidian/plugins/red-sync
+[ -f /config/vault/.obsidian/community-plugins.json ] || echo '["red-sync"]' > /config/vault/.obsidian/community-plugins.json
+chown -hR abc:abc /config/vault

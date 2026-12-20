@@ -24,7 +24,7 @@ This folder is for working on Red Sync. To use it, see the [README](../README.md
 
 ## Setting up
 
-You need [Bun](https://bun.sh), Rust (stable), and Docker (OrbStack works on macOS) for the test bench.
+You need [Bun](https://bun.sh), Rust (stable), and Docker for the test bench.
 
 ```sh
 cd clients && bun install                   # the TypeScript workspace: shared, plugin, cli, testbench

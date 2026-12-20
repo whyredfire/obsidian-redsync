@@ -47,14 +47,16 @@ services:
       - obsidian-a:/config
       - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
 
-  # Device B: vault in a folder on the Mac, case-insensitive like macOS.
+  # Device B: vault on a case-insensitive file system, like macOS and Windows: a casefolded tmpfs (Linux 6.13 or later),
+  # emptied whenever the container stops. The plug-in is mounted outside the vault, which must be empty
+  # when custom-cont-init.d/05-case-insensitive-vault turns casefolding on, and linked in from there.
   obsidian-b:
     <<: *obsidian
     ports: ["127.0.0.1:47382:3001", "127.0.0.1:47392:9223"]
     volumes:
       - obsidian-b:/config
-      - ./data/vault-b:/config/vault
-      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+      - vault-b:/config/vault
+      - ../plugin/build:/opt/red-sync:ro
 
   # Two more pairs (lanes 2 and 3), so scripts/all.ts runs suites side by side: docker compose --profile parallel up -d.
   # Lane n has the ports of lane 1 plus 20 × (n - 1).
@@ -71,8 +73,8 @@ services:
     ports: ["127.0.0.1:47402:3001", "127.0.0.1:47412:9223"]
     volumes:
       - obsidian-b2:/config
-      - ./data/vault-b2:/config/vault
-      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+      - vault-b2:/config/vault
+      - ../plugin/build:/opt/red-sync:ro
   obsidian-a3:
     <<: *obsidian
     profiles: [parallel]
@@ -86,8 +88,8 @@ services:
     ports: ["127.0.0.1:47422:3001", "127.0.0.1:47432:9223"]
     volumes:
       - obsidian-b3:/config
-      - ./data/vault-b3:/config/vault
-      - ../plugin/build:/config/vault/.obsidian/plugins/red-sync:ro
+      - vault-b3:/config/vault
+      - ../plugin/build:/opt/red-sync:ro
 
   cli:
     <<: *cli
@@ -101,7 +103,13 @@ services:
 networks:
   sync: {}
 
+x-case-insensitive: &case-insensitive
+  driver_opts: { type: tmpfs, device: tmpfs, o: casefold }
+
 volumes:
+  vault-b: *case-insensitive
+  vault-b2: *case-insensitive
+  vault-b3: *case-insensitive
   server: {}
   obsidian-a: {}
   obsidian-b: {}

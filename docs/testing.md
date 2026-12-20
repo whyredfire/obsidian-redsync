@@ -10,7 +10,7 @@ Test only there. Never drive the Obsidian app on your own computer.
 | --- | --- | --- |
 | `server` | The server, built from `server/`, with a folder standing in for R2 and a 2 MB file limit | http://localhost:47380 |
 | `obsidian-a` | Device A: Obsidian with the plug-in from `clients/plugin/build` | https://localhost:47381 (DevTools 47391) |
-| `obsidian-b` | Device B: its vault is a folder on the host, case-insensitive like macOS | https://localhost:47382 (DevTools 47392) |
+| `obsidian-b` | Device B: its vault is case-insensitive like macOS and Windows, on a casefolded tmpfs (needs Linux 6.13 or later) that is emptied when the container stops | https://localhost:47382 (DevTools 47392) |
 | `cli` | Device C: the Linux client from `clients/cli/build`, without Obsidian | `docker compose exec cli …` |
 
 Open the device addresses in a browser to watch the tests. B and C reach the server through their own network, so a script can cut it to take them offline.
@@ -56,6 +56,6 @@ Each check waits for its condition and prints PASS, SLOW (later than its limit, 
 ## When something is wrong
 
 - **Every check after one fails waits its full minute.** Look at the first failure; the rest usually follow from it.
-- **"port … reaches another container"**: OrbStack sometimes forwards a port to the wrong container, so two lanes would drive one device. Run the command the error gives (`docker compose --profile parallel up -d --force-recreate <service>`).
+- **"port … reaches another container"**: The container runtime sometimes forwards a port to the wrong container, so two lanes would drive one device. Run the command the error gives (`docker compose --profile parallel up -d --force-recreate <service>`).
 - **Two runs at once** on the same lane interfere: stop the older one first.
 - **Device logs**: with 'Detailed log' on, `run(page, "return plugin.logLines")`; for C, `docker compose exec cli cat /tmp/watch.log`. The server logs every commit and change: `docker compose logs server`.
