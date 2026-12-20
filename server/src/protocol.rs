@@ -1,4 +1,4 @@
-//! Messages between devices and the server. `cargo test` exports them to plugin/src/protocol/.
+//! Messages between devices and the server. `cargo test` exports them to clients/shared/src/protocol/.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

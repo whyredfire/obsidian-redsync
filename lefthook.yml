@@ -1,11 +1,13 @@
 pre-commit:
   jobs:
     - name: ultracite
+      root: clients/
       run: bun --bun x ultracite fix {staged_files}
       # TypeScript only; the generated protocol types are left as cargo test writes them
       glob:
-        - "{plugin,cli,testbench}/**/*.ts"
-        - "*.config.ts"
+        - "clients/*.ts"
+        - "clients/{shared,plugin,cli,testbench}/*.ts"
+        - "clients/{shared,plugin,cli,testbench}/**/*.ts"
       exclude:
-        - "plugin/src/protocol/**"
+        - "clients/shared/src/protocol/**"
       stage_fixed: true

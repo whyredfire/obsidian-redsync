@@ -16,7 +16,7 @@ Obsidian vault                      Server
 ```
 
 - **The boundary is the key.** A Linux client holds the token and passphrase of the shares it joined, and nothing else. They open those folders whatever runs on the machine, and no other.
-- **Obsidian devices synchronise every share.** Each runs one engine for the vault and one per share (`plugin/src/main.ts`); the vault's engine leaves the shared folders alone.
+- **Obsidian devices synchronise every share.** Each runs one engine for the vault and one per share (`clients/plugin/src/main.ts`); the vault's engine leaves the shared folders alone.
 - **To the server, a share is an ordinary vault.** Commits, history, snapshots, and quotas work as for any vault (storage counts towards the same user). What is new is how a share is made, who may join it, and how Obsidian devices find it.
 
 ## Devices
@@ -59,7 +59,7 @@ It is a capability rather than a version, so development builds work, and so a L
 
 ## Obsidian
 
-Two additions to `SyncEngine`, in `plugin/src/shares.ts`:
+Two additions to `SyncEngine`, in `clients/plugin/src/shares.ts`:
 
 - **`owns(path)`**: whether a path is this engine's. The vault's engine owns everything outside the shared folders; a share's engine owns what is inside its folder, not the folder itself. A path an engine does not own is neither uploaded nor written by it.
 - **A scoped codec**: paths go to the server relative to the shared folder, and come back inside it. The Linux client holds `Plan.md` at the root of its folder, Obsidian holds `Agents/ProjectA/Plan.md`, and renaming the folder changes nothing on the server.
@@ -94,4 +94,4 @@ Every vault event goes to every engine, and each acts on the paths it owns, so a
 
 ## Testing
 
-`plugin/src/shares.test.ts` covers ownership, the scoped codec, renames, and seals; `server/tests/server.rs` covers roles, members, the capability check, stopping, and restore; `server/src/export.rs` covers exporting shares. On the [test bench](testing.md), `bun run shares` (and `shares:encrypted`) has A share a folder, B follow without a link, and C join only that folder, then checks edits in every direction, notes moved across the folder's edge, a rename while B is offline, an offline start, one link for two folders in one process, an older device being refused, and stopping a share.
+`clients/plugin/src/shares.test.ts` covers ownership, the scoped codec, renames, and seals; `server/tests/server.rs` covers roles, members, the capability check, stopping, and restore; `server/src/export.rs` covers exporting shares. On the [test bench](testing.md), `bun run shares` (and `shares:encrypted`) has A share a folder, B follow without a link, and C join only that folder, then checks edits in every direction, notes moved across the folder's edge, a rename while B is offline, an offline start, one link for two folders in one process, an older device being refused, and stopping a share.

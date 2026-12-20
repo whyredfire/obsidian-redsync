@@ -1,6 +1,6 @@
 # Test bench
 
-Unit tests cover merging, encryption, and the server, but most bugs in synchronisation showed only with real devices: Obsidian's own file handling, editors open on both sides, networks dropping. The test bench in `testbench/` runs them in containers.
+Unit tests cover merging, encryption, and the server, but most bugs in synchronisation showed only with real devices: Obsidian's own file handling, editors open on both sides, networks dropping. The test bench in `clients/testbench/` runs them in containers.
 
 Test only there. Never drive the Obsidian app on your own computer.
 
@@ -9,9 +9,9 @@ Test only there. Never drive the Obsidian app on your own computer.
 | Service | What it is | Address |
 | --- | --- | --- |
 | `server` | The server, built from `server/`, with a folder standing in for R2 and a 2 MB file limit | http://localhost:47380 |
-| `obsidian-a` | Device A: Obsidian with the plug-in from `plugin/build` | https://localhost:47381 (DevTools 47391) |
+| `obsidian-a` | Device A: Obsidian with the plug-in from `clients/plugin/build` | https://localhost:47381 (DevTools 47391) |
 | `obsidian-b` | Device B: its vault is a folder on the host, case-insensitive like macOS | https://localhost:47382 (DevTools 47392) |
-| `cli` | Device C: the Linux client from `cli/build`, without Obsidian | `docker compose exec cli …` |
+| `cli` | Device C: the Linux client from `clients/cli/build`, without Obsidian | `docker compose exec cli …` |
 
 Open the device addresses in a browser to watch the tests. B and C reach the server through their own network, so a script can cut it to take them offline.
 
@@ -20,8 +20,8 @@ The `parallel` profile adds two more lanes, each with its own A, B, and C: lane 
 ## Running the suites
 
 ```sh
-cd plugin && bun run build && cd ../cli && bun run build && cd ../testbench
-docker compose up -d --build && bun install
+cd clients && bun install && bun run --cwd plugin build && bun run --cwd cli build && cd testbench
+docker compose up -d --build
 
 bun run smoke              # new containers: enables Red Sync on both devices
 bun run sync               # A and B: files, folders, renames, edits while typing, offline, conflicts, limits, …

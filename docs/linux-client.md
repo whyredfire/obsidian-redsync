@@ -1,10 +1,10 @@
 # Linux client
 
-`cli/` is Red Sync for Linux without Obsidian: one executable that keeps a folder in sync as one more device. It runs the plug-in's own `engine.ts`, `merge.ts`, `crypto.ts`, and `connection.ts` unchanged, so it merges and resolves conflicts exactly as Obsidian does.
+`clients/cli/` is Red Sync for Linux without Obsidian: one executable that keeps a folder in sync as one more device. It runs the same synchronisation code as the plug-in, from `clients/shared/` (`engine.ts`, `merge.ts`, `crypto.ts`, `connection.ts`), so it merges and resolves conflicts exactly as Obsidian does.
 
 ## How it works
 
-The shared code imports `obsidian`. The build (`cli/build.ts`) points that import at `cli/src/obsidian.ts`, which provides what the code uses of Obsidian on a plain folder:
+The shared code imports `obsidian`. The build (`clients/cli/build.ts`) points that import at `clients/cli/src/obsidian.ts`, which provides what the code uses of Obsidian on a plain folder:
 
 | Obsidian | Here |
 | --- | --- |
@@ -14,13 +14,13 @@ The shared code imports `obsidian`. The build (`cli/build.ts`) points that impor
 | `requestUrl` | `fetch` |
 | `parseYaml` | Bun's YAML parser |
 | Open editors | None: the engine always reads and writes the files |
-| IndexedDB state | `cli/src/state.ts`: SQLite in `.redsync/state.db` |
+| IndexedDB state | `clients/cli/src/state.ts`: SQLite in `.redsync/state.db` |
 
 The type check (`bun run check`) compiles the shared code against this file, so a new Obsidian call in the shared code fails it until the call is added here.
 
-`cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected), and `update`.
+`clients/cli/src/main.ts` is the command line: `join` (with a setup link), `watch`, `sync` (once, then exits 0 when in sync, 1 when not, 3 when the device was disconnected), and `update`.
 
-`update` (`cli/src/update.ts`) asks GitHub for the latest release, downloads the executable for this processor next to the running one, and replaces it with a rename only once the download runs and reports the release's version. A debug build (`0.2.3-debug.…`) counts as older than the release it comes before. `bun run test` covers it against a release served locally.
+`update` (`clients/cli/src/update.ts`) asks GitHub for the latest release, downloads the executable for this processor next to the running one, and replaces it with a rename only once the download runs and reports the release's version. A debug build (`0.2.3-debug.…`) counts as older than the release it comes before. `bun run test` covers it against a release served locally.
 
 `watch` and `sync` take several folders, and a folder whose subfolders were joined (as a link for several [shared folders](shared-folders.md) makes) stands for all of them. Each folder gets its own engine, state, and lock, in one process; a folder whose device is disconnected stops on its own, and the process exits 3 only when none is left.
 
@@ -49,8 +49,8 @@ The client does not keep shared folders apart itself: it says so when connecting
 ## Building
 
 ```sh
-cd plugin && bun install    # the shared code's dependencies
-cd ../cli && bun install && bun run check && bun run build
+cd clients && bun install   # the workspace, with the shared code
+cd cli && bun run check && bun run build
 ```
 
 `bun run build` (Bun 1.5 or later) writes the executable for the machine you are on, `build/redsync-linux-x64` or `build/redsync-linux-arm64`: compiled to machine code ahead of time and trimmed of the Bun APIs it never calls, about 45 MB. Ahead-of-time compilation cannot cross-compile, so the release builds each processor on a runner of its own. The test bench's `cli` containers run them; see [Test bench](testing.md).

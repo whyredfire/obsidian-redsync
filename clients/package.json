@@ -1,0 +1,23 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bun --bun ultracite check",
+    "fix": "bun --bun ultracite fix",
+    "prepare": "lefthook install",
+    "test": "bun run --filter '*' test"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "^0.4.0",
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.83.0",
+    "oxlint": "1.98.0",
+    "ultracite": "8.3.2"
+  },
+  "workspaces": [
+    "shared",
+    "plugin",
+    "cli",
+    "testbench"
+  ]
+}

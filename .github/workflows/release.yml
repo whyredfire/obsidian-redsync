@@ -36,25 +36,23 @@ jobs:
   plugin:
     needs: check
     runs-on: ubuntu-slim
+    defaults:
+      run:
+        working-directory: clients
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
       - name: Lint and check the formatting
+        run: bun run check
+      - name: Type check
         run: |
-          bun install --frozen-lockfile
-          bun run check
-      - name: Build and test the plug-in
-        working-directory: plugin
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-          bun run test
-      - name: Check the Linux client
-        working-directory: cli
-        run: |
-          bun install --frozen-lockfile
-          bun run check
-          bun run test
+          bun run --cwd shared check
+          bun run --cwd cli check
+      - name: Test the shared code, the plug-in, and the Linux client
+        run: bun run test
+      - name: Build the plug-in
+        run: bun run --cwd plugin build
 
   image:
     needs: check
@@ -99,16 +97,16 @@ jobs:
       - name: Set the version
         run: node version-bump.mjs "$VERSION"
       - name: Build the Linux client
+        working-directory: clients
         run: |
-          (cd plugin && bun install --frozen-lockfile)
-          cd cli
           bun install --frozen-lockfile
+          cd cli
           bun run build
           ./build/redsync-linux-* --version
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.runner }}
-          path: cli/build/redsync-linux-*
+          path: clients/cli/build/redsync-linux-*
           if-no-files-found: error
 
   release:
@@ -132,24 +130,24 @@ jobs:
         run: node version-bump.mjs "$VERSION"
 
       - name: Build the plug-in
-        working-directory: plugin
+        working-directory: clients
         run: |
           bun install --frozen-lockfile
-          bun run build
+          bun run --cwd plugin build
       - uses: actions/download-artifact@v8
         with:
           pattern: cli-*
-          path: cli/build
+          path: clients/cli/build
           merge-multiple: true
       - name: Attest the builds
         uses: actions/attest@v4
         with:
           subject-path: |
-            plugin/build/main.js
-            plugin/build/styles.css
+            clients/plugin/build/main.js
+            clients/plugin/build/styles.css
             manifest.json
-            cli/build/redsync-linux-x64
-            cli/build/redsync-linux-arm64
+            clients/cli/build/redsync-linux-x64
+            clients/cli/build/redsync-linux-arm64
 
       - uses: docker/login-action@v4
         with:
@@ -169,4 +167,4 @@ jobs:
           git commit -m "chore: Release ${VERSION}"
           git tag "$VERSION"
           git push origin HEAD "$VERSION"
-          gh release create "$VERSION" --title "$VERSION" --generate-notes plugin/build/main.js manifest.json plugin/build/styles.css cli/build/redsync-linux-x64 cli/build/redsync-linux-arm64
+          gh release create "$VERSION" --title "$VERSION" --generate-notes clients/plugin/build/main.js manifest.json clients/plugin/build/styles.css clients/cli/build/redsync-linux-x64 clients/cli/build/redsync-linux-arm64

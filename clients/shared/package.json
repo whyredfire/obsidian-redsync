@@ -1,0 +1,29 @@
+{
+  "name": "@redsync/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./codec": "./src/codec.ts",
+    "./connection": "./src/connection.ts",
+    "./crypto": "./src/crypto.ts",
+    "./engine": "./src/engine.ts",
+    "./log": "./src/log.ts",
+    "./merge": "./src/merge.ts",
+    "./state": "./src/state.ts",
+    "./protocol/*": "./src/protocol/*.ts"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run",
+    "fixture": "bun scripts/crypto.fixture.ts"
+  },
+  "dependencies": {
+    "diff-match-patch": "^1.0.5"
+  },
+  "devDependencies": {
+    "@types/diff-match-patch": "^1.0.36",
+    "obsidian": "1.14.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

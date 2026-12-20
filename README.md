@@ -67,7 +67,7 @@ redsync sync ~/notes                  # or: synchronise once and exit, for scrip
 ```
 
 - For an encrypted vault, the passphrase comes with the link; if it does not, set `REDSYNC_PASSPHRASE` to it.
-- To keep it running, use the example service in [`cli/redsync.service`](cli/redsync.service).
+- To keep it running, use the example service in [`clients/cli/redsync.service`](clients/cli/redsync.service).
 - Names starting with a dot (`.git`, `.obsidian`) are not synchronised. The device's own state is in `.redsync`, and files deleted on other devices go to `.trash`.
 - `--check-all` does what **Check everything again** does in Obsidian.
 - `redsync update` replaces the program with the latest release (`sudo redsync update` when it is in `/usr/local/bin`); restart `redsync watch` afterwards.

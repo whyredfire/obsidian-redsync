@@ -11,28 +11,32 @@ This folder is for working on Red Sync. To use it, see the [README](../README.md
 
 | Folder | What it holds |
 | --- | --- |
-| `plugin/` | The Obsidian plug-in (TypeScript, built with Bun and esbuild). `engine.ts` synchronises, `merge.ts` merges text three ways (lines first, then characters), `crypto.ts` encrypts end to end, `connection.ts` talks to the server. |
+| `clients/` | The TypeScript: a Bun workspace of the four packages below, with one `bun.lock` and the lint and format configs. |
+| `clients/shared/` | `@redsync/shared`: the synchronisation both clients run (TypeScript). `engine.ts` synchronises, `merge.ts` merges text three ways (lines first, then characters), `crypto.ts` encrypts end to end, `connection.ts` talks to the server, `protocol/` holds the message types generated from the server. |
+| `clients/plugin/` | The Obsidian plug-in (TypeScript, built with Bun and esbuild): settings, setup, history, shared folders, and the local state in IndexedDB, around the shared code. |
+| `clients/cli/` | The Linux client without Obsidian: the shared synchronisation code on a plain folder. |
+| `clients/testbench/` | Docker Compose with the server, Obsidian devices, and Linux clients, and the scripts that drive them. |
 | `server/` | The server (Rust, axum, SQLite). `src/protocol.rs` defines every message. |
-| `cli/` | The Linux client without Obsidian: the plug-in's own synchronisation code on a plain folder. |
-| `testbench/` | Docker Compose with the server, Obsidian devices, and Linux clients, and the scripts that drive them. |
 | `chart/` | The Helm chart: the server with a Litestream sidecar, one pod. |
 | `deploy/` | The production Compose file (server and Litestream). |
 
-`manifest.json` and `versions.json` are at the root, where Obsidian looks for them.
+`manifest.json` and `versions.json` are at the root, where Obsidian looks for them; so is `lefthook.yml`, whose pre-commit hook formats and lints staged TypeScript in `clients/`.
 
 ## Setting up
 
 You need [Bun](https://bun.sh), Rust (stable), and Docker (OrbStack works on macOS) for the test bench.
 
 ```sh
-cd plugin && bun install && bun run build && bun run test   # the plug-in into plugin/build/, and its unit tests
-cd server && cargo test                                     # the server's tests
-cd cli && bun install && bun run check && bun run test && bun run build   # the Linux client into cli/build/ (needs plugin/node_modules)
+cd clients && bun install                   # the TypeScript workspace: shared, plugin, cli, testbench
+cd clients && bun run check && bun run test # lint and formatting of all four packages, and the unit tests of shared, plugin, and cli
+cd clients/plugin && bun run build          # the plug-in into clients/plugin/build/
+cd clients/cli && bun run check && bun run build   # the Linux client into clients/cli/build/
+cd server && cargo test                     # the server's tests
 ```
 
-`cargo test` also writes the TypeScript types of every message to `plugin/src/protocol/`. Commit them with the change to `protocol.rs`, and never edit them by hand.
+`cargo test` also writes the TypeScript types of every message to `clients/shared/src/protocol/`. Commit them with the change to `protocol.rs`, and never edit them by hand.
 
-Then see [Test bench](testing.md). Most bugs in synchronisation so far showed only there, so run its suites and a few fuzz seeds before changing anything in `engine.ts`, `merge.ts`, or `connection.ts`.
+Then see [Test bench](testing.md). Most bugs in synchronisation so far showed only there, so run its suites and a few fuzz seeds before changing anything in `clients/shared/`.
 
 ## Conventions
 
@@ -54,4 +58,4 @@ Devices send their version when they connect; the Linux client sends the plug-in
 - `DEPRECATED_BELOW`: older devices still synchronise but are asked to update. Raise it a release or more before `OLDEST_PLUGIN`.
 - `REPORTS_APPLIED_FROM`: devices from this version on report which changes they have applied.
 
-Only the major, minor, and patch parts count, so `0.2.2-debug.3` is 0.2.2. The protocol version (`PROTOCOL_VERSION` in `connection.ts`, checked by the server) guards the messages themselves.
+Only the major, minor, and patch parts count, so `0.2.2-debug.3` is 0.2.2. The protocol version (`PROTOCOL_VERSION` in `clients/shared/src/account.ts`, checked by the server) guards the messages themselves.

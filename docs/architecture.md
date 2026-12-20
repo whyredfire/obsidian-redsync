@@ -40,7 +40,7 @@ Chosen per vault when it is created. The passphrase is stretched (PBKDF2, 600,00
 - Content and metadata (path, modification time, size) are encrypted with AES-256-GCM.
 - A key check stored with the vault tells a device whether a passphrase is right.
 
-A setup link for a new device carries a one-time key; the passphrase, sealed with it, waits on the server for up to 15 minutes and is handed over once. `server/src/export.rs` mirrors `plugin/src/crypto.ts`; the fixture in `server/tests/fixtures/` (from `plugin/scripts/crypto.fixture.ts`) keeps the two in step.
+A setup link for a new device carries a one-time key; the passphrase, sealed with it, waits on the server for up to 15 minutes and is handed over once. `server/src/export.rs` mirrors `clients/shared/src/crypto.ts`; the fixture in `server/tests/fixtures/` (from `clients/shared/scripts/crypto.fixture.ts`) keeps the two in step.
 
 ## Shared folders
 

@@ -20,7 +20,7 @@ use crate::snapshots::Snapshot;
 const ITERATIONS: u32 = 600_000;
 const KEY_CHECK: &[u8] = b"red-sync key check";
 
-/// The plug-in's content key: PBKDF2-SHA256, then HKDF-SHA256 with the info "red-sync encrypt" (see plugin/src/crypto.ts).
+/// The plug-in's content key: PBKDF2-SHA256, then HKDF-SHA256 with the info "red-sync encrypt" (see clients/shared/src/crypto.ts).
 pub struct VaultKey(Aes256Gcm);
 
 impl VaultKey {
@@ -64,7 +64,7 @@ fn target(out: &Path, path: &str) -> Result<PathBuf> {
     Ok(out.join(relative))
 }
 
-/// What a shared folder's `seal` holds, once opened with the parent vault's key (plugin/src/shares.ts).
+/// What a shared folder's `seal` holds, once opened with the parent vault's key (clients/plugin/src/shares.ts).
 #[derive(serde::Deserialize)]
 struct Seal {
     path: String,
@@ -151,7 +151,7 @@ async fn write_files(store: &dyn ObjectStore, snapshot: &Snapshot, out: &Path, k
 mod tests {
     use super::*;
 
-    /// Encrypted by the plug-in's own code (plugin/scripts/crypto.fixture.ts).
+    /// Encrypted by the plug-in's own code (clients/shared/scripts/crypto.fixture.ts).
     #[test]
     fn decrypts_what_the_plugin_encrypts() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/encrypted.json")).unwrap();
