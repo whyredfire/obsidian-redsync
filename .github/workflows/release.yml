@@ -87,7 +87,7 @@ jobs:
     # aot cannot cross-compile: each processor builds on its own runner.
     strategy:
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        runner: [ubuntu-latest, ubuntu-26.04-arm]
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ inputs.version }}
