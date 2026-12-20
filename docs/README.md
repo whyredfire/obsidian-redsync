@@ -44,7 +44,7 @@ Then see [Test bench](testing.md). Most bugs in synchronisation so far showed on
 
 ## Versions and releases
 
-Run the **release** workflow on GitHub with a version such as `2.0.0`. It tests the server and the plug-in, builds the server image (amd64 and arm64), sets the version (`version-bump.mjs`: `manifest.json`, `versions.json`, and the chart's `appVersion`), builds the plug-in and the Linux client, then tags and publishes a GitHub release with `main.js`, `manifest.json`, `styles.css`, `redsync-linux-x64`, and `redsync-linux-arm64`. The image goes to `ghcr.io/whyredfire/obsidian-redsync` as the version and `latest`. Everything is built and tested before anything is published, so a failed build stops the release.
+Run the **release** workflow on GitHub with a version such as `2.0.0`. It tests the server and the plug-in, builds the server image (amd64 and arm64), sets the version (`version-bump.mjs`: `manifest.json`, `versions.json`, and the chart's `appVersion`), builds the plug-in, builds the Linux client on an x64 and an arm64 runner, then tags and publishes a GitHub release with `main.js`, `manifest.json`, `styles.css`, `redsync-linux-x64`, and `redsync-linux-arm64`. The image goes to `ghcr.io/whyredfire/obsidian-redsync` as the version and `latest`. Everything is built and tested before anything is published, so a failed build stops the release.
 
 Bump the chart's own `version` by hand when the chart changes.
 

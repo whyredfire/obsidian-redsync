@@ -53,4 +53,4 @@ cd plugin && bun install    # the shared code's dependencies
 cd ../cli && bun install && bun run check && bun run build
 ```
 
-`bun run build` writes `build/redsync-linux-x64` and `build/redsync-linux-arm64` (with `--bytecode`, so they start faster); `bun build.ts --host` builds one for the machine you are on. The test bench's `cli` containers run them; see [Test bench](testing.md).
+`bun run build` (Bun 1.5 or later) writes the executable for the machine you are on, `build/redsync-linux-x64` or `build/redsync-linux-arm64`: compiled to machine code ahead of time and trimmed of the Bun APIs it never calls, about 45 MB. Ahead-of-time compilation cannot cross-compile, so the release builds each processor on a runner of its own. The test bench's `cli` containers run them; see [Test bench](testing.md).

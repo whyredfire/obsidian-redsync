@@ -80,8 +80,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+  cli:
+    needs: check
+    # aot cannot cross-compile: each processor builds on its own runner.
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - name: Set the version
+        run: node version-bump.mjs "$VERSION"
+      - name: Build the Linux client
+        run: |
+          (cd plugin && bun install --frozen-lockfile)
+          cd cli
+          bun install --frozen-lockfile
+          bun run build
+          ./build/redsync-linux-* --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.runner }}
+          path: cli/build/redsync-linux-*
+          if-no-files-found: error
+
   release:
-    needs: [server, plugin, image]
+    needs: [server, plugin, image, cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -105,11 +132,11 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build
-      - name: Build the Linux client
-        working-directory: cli
-        run: |
-          bun install --frozen-lockfile
-          bun run build
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: cli/build
+          merge-multiple: true
       - name: Attest the builds
         uses: actions/attest@v4
         with:
