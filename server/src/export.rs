@@ -151,7 +151,7 @@ async fn write_files(store: &dyn ObjectStore, snapshot: &Snapshot, out: &Path, k
 mod tests {
     use super::*;
 
-    /// Encrypted by the plug-in's own code (plugin/scripts/fixture.ts).
+    /// Encrypted by the plug-in's own code (plugin/scripts/crypto.fixture.ts).
     #[test]
     fn decrypts_what_the_plugin_encrypts() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/encrypted.json")).unwrap();

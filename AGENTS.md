@@ -5,7 +5,7 @@ Red Sync synchronises Obsidian vaults between a person's own devices through a s
 ## Layout
 
 - `plugin/`: the Obsidian plug-in (TypeScript, Bun, esbuild). Plug-in ID `red-sync`; needs Obsidian 1.13.0 or later. `manifest.json` and `versions.json` are at the repository root, where Obsidian reads them; the plug-in is in Obsidian's community directory (https://community.obsidian.md/plugins/red-sync).
-    - `engine.ts`: synchronisation. `shares.ts`: shared folders (`docs/shared-folders.md`), each synchronised by an engine of its own beside the vault's. `merge.ts`: three-way merge (lines first, then characters). `crypto.ts`: end-to-end encryption, mirrored by `server/src/export.rs` (the fixture in `server/tests/fixtures/` comes from `plugin/scripts/fixture.ts`).
+    - `engine.ts`: synchronisation. `shares.ts`: shared folders (`docs/shared-folders.md`), each synchronised by an engine of its own beside the vault's. `merge.ts`: three-way merge (lines first, then characters). `crypto.ts`: end-to-end encryption, mirrored by `server/src/export.rs` (the fixture in `server/tests/fixtures/` comes from `plugin/scripts/crypto.fixture.ts`).
 - `cli/`: the Linux client without Obsidian (`redsync join | watch | sync`), one Bun executable per processor (linux-x64, linux-arm64). It runs the plug-in's own `engine.ts`, `merge.ts`, `crypto.ts`, and `connection.ts`; the build points their `obsidian` import at `cli/src/obsidian.ts`, which provides what they use of Obsidian on a plain folder, and `cli/src/state.ts` keeps the state in SQLite. A new Obsidian call in the shared code must be added there too (`bun run check` fails until it is).
 - `server/`: the sync server (Rust, axum, SQLite). `src/protocol.rs` defines every message; `cargo test` regenerates their TypeScript types in `plugin/src/protocol/` (commit them, never edit them by hand).
 - `testbench/`: docker compose with two Obsidian containers (devices A and B), a Linux client container (device C), and the server, plus scripts that drive the devices over the Chrome DevTools Protocol. Device B's vault is on a case-insensitive file system; its network to the server can be cut.
@@ -26,6 +26,7 @@ Before changing synchronisation, run the test bench suites and several fuzz seed
 ## Commands
 
 ```sh
+bun install && bun run check               # lint and formatting of the TypeScript (oxlint and oxfmt, redoost's Ultracite setup); bun run fix applies fixes
 cd plugin && bun install && bun run build   # plug-in into plugin/build/
 cd plugin && bun run test                   # plug-in unit tests
 cd cli && bun install && bun run check && bun run test && bun run build   # Linux client into cli/build/ (needs plugin/node_modules)

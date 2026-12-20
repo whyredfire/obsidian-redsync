@@ -39,6 +39,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      - name: Lint and check the formatting
+        run: |
+          bun install --frozen-lockfile
+          bun run check
       - name: Build and test the plug-in
         working-directory: plugin
         run: |
