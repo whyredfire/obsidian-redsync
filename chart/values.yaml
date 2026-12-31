@@ -42,7 +42,7 @@ server:
 litestream:
   image:
     repository: litestream/litestream
-    tag: 0.5.18
+    tag: 0.5.21
     pullPolicy: IfNotPresent
   # How much server history a lost volume can cost
   syncInterval: 10s

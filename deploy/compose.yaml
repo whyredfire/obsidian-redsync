@@ -13,7 +13,7 @@ x-r2: &r2
 services:
   # On a fresh disk, brings the database back from R2 before the server starts; does nothing otherwise.
   restore:
-    image: litestream/litestream:0.5.18
+    image: litestream/litestream:0.5.21
     command: restore -config /etc/litestream.yml -if-db-not-exists -if-replica-exists /data/redsync.db
     env_file: .env
     volumes:
@@ -41,7 +41,7 @@ services:
 
   # Copies database changes to R2 every 10 seconds (litestream.yml).
   litestream:
-    image: litestream/litestream:0.5.18
+    image: litestream/litestream:0.5.21
     restart: unless-stopped
     command: replicate -config /etc/litestream.yml
     depends_on:
