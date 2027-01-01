@@ -20,6 +20,7 @@ data:
   REDSYNC_SNAPSHOT_HOURS: {{ .Values.server.snapshotHours | quote }}
   REDSYNC_DEBUG: {{ .Values.server.debug | quote }}
   RUST_LOG: {{ .Values.server.logLevel | quote }}
+  REDSYNC_LOG_FORMAT: json
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -31,6 +32,8 @@ data:
   # Like deploy/litestream.yml; Litestream fills in AWS_ENDPOINT, and reads the keys from
   # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
   litestream.yml: |
+    logging:
+      type: json
     dbs:
       - path: /data/redsync.db
         replica:
