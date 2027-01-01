@@ -56,15 +56,15 @@ async fn log_request(request: axum::extract::Request, next: axum::middleware::Ne
     let started = std::time::Instant::now();
     let response = next.run(request).await;
     let status = response.status();
-    let took = started.elapsed().as_millis();
+    let duration_ms = started.elapsed().as_micros() as f64 / 1000.0;
     if path == "/health" {
-        tracing::debug!("{method} {path} {} {took} ms", status.as_u16());
+        tracing::debug!(%method, path, status = status.as_u16(), duration_ms, "Handled request");
     } else if status.is_server_error() {
-        tracing::error!("{method} {path} {} {took} ms", status.as_u16());
+        tracing::error!(%method, path, status = status.as_u16(), duration_ms, "Handled request");
     } else if status.is_client_error() {
-        tracing::warn!("{method} {path} {} {took} ms", status.as_u16());
+        tracing::warn!(%method, path, status = status.as_u16(), duration_ms, "Handled request");
     } else {
-        tracing::info!("{method} {path} {} {took} ms", status.as_u16());
+        tracing::info!(%method, path, status = status.as_u16(), duration_ms, "Handled request");
     }
     response
 }
@@ -487,7 +487,7 @@ async fn create_share(State(state): State<AppState>, auth: Auth, Path(vault): Pa
             Ok(joined)
         })
         .await?;
-    tracing::info!("vault {vault}: shared folder {} created", joined.vault.id);
+    tracing::info!(vault, share = joined.vault.id, "shared folder created");
     state.publish(&vault, Event::SharesChanged);
     Ok(Json(joined))
 }
@@ -566,7 +566,7 @@ async fn delete_share(State(state): State<AppState>, auth: Auth, Path((vault, sh
             Ok(devices)
         })
         .await?;
-    tracing::info!("vault {vault}: shared folder {share} stopped, {} devices disconnected", devices.len());
+    tracing::info!(vault, share, "shared folder stopped, {} devices disconnected", devices.len());
     // Without its snapshots, neither a restore nor an export brings the stopped share back; its files go after the
     // grace period. The folder's notes are on the parent's devices, which upload them to the parent vault again.
     let snapshots: Vec<_> = state.store.list(Some(&object_store::path::Path::from(format!("vaults/{share}/snapshots")))).try_collect().await?;
@@ -633,11 +633,11 @@ async fn put_blob(
         return Err(ApiError::BadRequest("Invalid blob ID."));
     }
     if blobs::exists(&state, &vault, &blob).await? {
-        tracing::debug!("vault {vault}: blob {} already stored", blobs::short(&blob));
+        tracing::debug!(vault, "blob {} already stored", blobs::short(&blob));
         return Ok((StatusCode::OK, Json(json!({ "stored": true }))));
     }
     let size = blobs::receive(&state, &vault, &blob, body).await?;
-    tracing::debug!("vault {vault}: blob {} received, {size} bytes", blobs::short(&blob));
+    tracing::debug!(vault, "blob {} received, {size} bytes", blobs::short(&blob));
     let (vault_id, blob_id) = (vault.clone(), blob.clone());
     let stored = state
         .db
@@ -653,7 +653,7 @@ async fn put_blob(
                 return Ok(());
             }
             if info.used_bytes + size > info.quota_bytes {
-                tracing::warn!("vault {vault_id}: upload refused, quota of {} reached", format_size(info.quota_bytes));
+                tracing::warn!(vault = vault_id, "upload refused, quota of {} reached", format_size(info.quota_bytes));
                 return Err(ApiError::QuotaExceeded);
             }
             let now = now_ms();

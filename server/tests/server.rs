@@ -711,3 +711,39 @@ async fn shared_folders_survive_a_restore_and_stopped_ones_do_not_return() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let _ = (&bench.dir, &restored.dir);
 }
+
+#[test]
+fn log_lines_are_json_when_asked() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_redsync-server"))
+        .env("REDSYNC_DATA", dir.path())
+        .env("REDSYNC_STORE", format!("file://{}", dir.path().display()))
+        .env("REDSYNC_LISTEN", "127.0.0.1:0")
+        .env("REDSYNC_LOG_FORMAT", "json")
+        .env("RUST_LOG", "info")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let line: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"));
+    assert_eq!((&line["level"], &line["message"]), (&json!("INFO"), &json!("listening on 127.0.0.1:0")));
+}
+
+#[test]
+fn startup_errors_are_logged() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_redsync-server"))
+        .env("REDSYNC_CACHE_MAX", "lots")
+        .env("REDSYNC_LOG_FORMAT", "json")
+        .env("RUST_LOG", "info")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let line: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("not JSON: {output:?}"));
+    assert_eq!(line["level"], "ERROR", "{line}");
+}

@@ -59,7 +59,7 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
     let auth = match api::authenticate(&state, &token).await? {
         Some(auth) if auth.vault_id == vault => auth,
         _ => {
-            tracing::warn!("device refused for vault {vault}: unknown or revoked token");
+            tracing::warn!(vault, "device refused: unknown or revoked token");
             return close(&mut sender, CLOSE_UNAUTHORIZED, "unauthorized").await;
         }
     };
@@ -74,12 +74,12 @@ async fn session(state: AppState, socket: WebSocket) -> Result<()> {
         .await?;
     // It would synchronise the shared folders through this vault as well.
     if has_shares && !shares {
-        tracing::warn!("device {device_id} (plug-in {plugin}) refused: vault {vault} has shared folders, which it does not support");
+        tracing::warn!(device = device_id, vault, plugin, "device refused: the vault has shared folders, which it does not support");
         return close(&mut sender, CLOSE_UNSUPPORTED, "shared folders unsupported").await;
     }
-    tracing::info!("device {device_id} (plug-in {plugin}) connected to vault {vault} from seq {since}");
+    tracing::info!(device = device_id, vault, plugin, "device connected from seq {since}");
     let result = connected(&state, sender, receiver, auth, epoch, since, &plugin).await;
-    tracing::info!("device {device_id} disconnected{}", result.as_ref().err().map(|e| format!(": {e:#}")).unwrap_or_default());
+    tracing::info!(device = device_id, vault, "device disconnected{}", result.as_ref().err().map(|e| format!(": {e:#}")).unwrap_or_default());
     result
 }
 
@@ -109,7 +109,7 @@ async fn connected(
         .await?;
     send(&mut sender, &ServerMessage::Welcome { epoch: vault_epoch.clone(), head_seq: head, device_id: device_id.clone(), deprecated }).await?;
     let mut cursor = if reset {
-        tracing::debug!("device {device_id}: its seq {since} is from another history or older than the log; it compares every file (server at {head})");
+        tracing::debug!(device = device_id, vault, "its seq {since} is from another history or older than the log; it compares every file (server at {head})");
         send(&mut sender, &ServerMessage::Reset { epoch: vault_epoch }).await?;
         head
     } else {
@@ -157,11 +157,11 @@ async fn live(
                                 CommitResult::Conflict { version, .. } => format!("conflict, the server has version {version}"),
                                 CommitResult::MissingBlob => "content not uploaded yet".into(),
                             };
-                            tracing::debug!("device {device_id}: {content} on version {base}: {outcome}");
+                            tracing::debug!(device = device_id, vault, "{content} on version {base}: {outcome}");
                         }
                         let conflicts = results.iter().filter(|r| matches!(r, CommitResult::Conflict { .. })).count();
                         let missing = results.iter().filter(|r| matches!(r, CommitResult::MissingBlob)).count();
-                        tracing::info!("device {device_id}: {count} changes sent, {} accepted, {conflicts} conflicts, {missing} awaiting content", changes.len());
+                        tracing::info!(device = device_id, vault, "{count} changes sent, {} accepted, {conflicts} conflicts, {missing} awaiting content", changes.len());
                         for change in changes {
                             state.publish(vault, Event::Change(change));
                         }
@@ -184,7 +184,7 @@ async fn live(
             event = events.recv() => match event {
                 Ok(Event::Change(change)) if change.seq == *cursor + 1 => {
                     let after = std::mem::replace(cursor, change.seq);
-                    tracing::debug!("device {device_id}: sent change {}", change.seq);
+                    tracing::debug!(device = device_id, vault, "sent change {}", change.seq);
                     send(sender, &ServerMessage::Changes { after, up_to: *cursor, items: vec![change], more: false }).await?;
                 }
                 // A gap (or a missed message): read the log instead.
@@ -193,7 +193,7 @@ async fn live(
                 Ok(Event::SharesChanged) => send(sender, &ServerMessage::SharesChanged).await?,
                 Ok(_) => {}
                 Err(RecvError::Lagged(skipped)) => {
-                    tracing::debug!("device {device_id}: {skipped} live changes missed, reading the log");
+                    tracing::debug!(device = device_id, vault, "{skipped} live changes missed, reading the log");
                     *cursor = backfill(state, sender, vault, device_id, *cursor).await?;
                 }
                 Err(RecvError::Closed) => return Ok(()),
@@ -222,7 +222,7 @@ async fn backfill(state: &AppState, sender: &mut Sender, vault: &str, device_id:
         let more = items.len() as i64 > PAGE;
         items.truncate(PAGE as usize);
         cursor = items.last().map_or(cursor, |change| change.seq);
-        tracing::debug!("device {device_id}: sent {} logged changes after {from}, up to {cursor}", items.len());
+        tracing::debug!(device = device_id, vault, "sent {} logged changes after {from}, up to {cursor}", items.len());
         send(sender, &ServerMessage::Changes { after: from, items, up_to: cursor, more }).await?;
         if !more {
             return Ok(cursor);

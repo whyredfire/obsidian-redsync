@@ -96,7 +96,7 @@ pub async fn ensure_cached(state: &AppState, vault: &str, blob: &str) -> ApiResu
     let stream = match state.store.get(&object_path(vault, blob)).await {
         Ok(object) => object.into_stream().map_err(|error| ApiError::Internal(error.into())),
         Err(object_store::Error::NotFound { .. }) => {
-            tracing::error!("blob {blob} of vault {vault} is in neither the cache nor the object store");
+            tracing::error!(vault, "blob {blob} is in neither the cache nor the object store");
             return Err(ApiError::NotFound);
         }
         Err(error) => return Err(error.into()),
@@ -104,7 +104,7 @@ pub async fn ensure_cached(state: &AppState, vault: &str, blob: &str) -> ApiResu
     // No size limit: it was checked on upload, and a limit lowered since must not hide what is stored.
     let started = std::time::Instant::now();
     let size = write_atomically(state, &path, stream, i64::MAX).await?;
-    tracing::debug!("vault {vault}: blob {} fetched from the object store, {size} bytes in {} ms", short(blob), started.elapsed().as_millis());
+    tracing::debug!(vault, "blob {} fetched from the object store, {size} bytes in {} ms", short(blob), started.elapsed().as_millis());
     let (vault, blob) = (vault.to_owned(), blob.to_owned());
     state
         .db
@@ -155,14 +155,14 @@ pub async fn upload_pending(state: &AppState) -> Result<usize> {
         let bytes = match tokio::fs::read(&path).await {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                tracing::error!("blob {blob} of vault {vault} is missing from the cache and was never uploaded");
+                tracing::error!(vault, "blob {blob} is missing from the cache and was never uploaded");
                 continue;
             }
             Err(error) => return Err(error).context("reading a cached blob"),
         };
         let (size, started) = (bytes.len(), std::time::Instant::now());
         state.store.put(&object_path(&vault, &blob), PutPayload::from(bytes)).await?;
-        tracing::debug!("vault {vault}: blob {} copied to the object store, {size} bytes in {} ms", short(&blob), started.elapsed().as_millis());
+        tracing::debug!(vault, "blob {} copied to the object store, {size} bytes in {} ms", short(&blob), started.elapsed().as_millis());
         state
             .db
             .call(move |c| c.execute("UPDATE blobs SET in_r2 = 1 WHERE vault_id = ?1 AND blob_id = ?2", params![vault, blob]))
@@ -251,7 +251,7 @@ pub async fn collect_garbage(state: &AppState, now: i64) -> Result<usize> {
         }
         match state.store.delete(&object_path(vault, blob)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-            Err(error) => tracing::warn!("blob {blob} of vault {vault} stays in the object store: {error:#}"),
+            Err(error) => tracing::warn!(vault, "blob {blob} stays in the object store: {error:#}"),
         }
         discard(state, vault, blob).await;
     }
