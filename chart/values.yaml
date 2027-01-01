@@ -12,13 +12,15 @@ image:
 
 # A Cloudflare R2 bucket (or any S3 store) and a token limited to it
 r2:
-  endpoint: https://<account-id>.r2.cloudflarestorage.com
+  # https://<account-id>.r2.cloudflarestorage.com; leave empty when existingSecret holds it
+  endpoint: ""
   bucket: redsync
   # auto for R2; other S3 stores check it, e.g. garage for Garage's default
   region: auto
   accessKeyId: ""
   secretAccessKey: ""
-  # Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the R2 token), used instead of the two values above
+  # Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the R2 token), used instead of the two values above.
+  # It can also hold AWS_ENDPOINT, if that is HTTPS on port 443; set endpoint above for any other
   existingSecret: ""
 
 server:
@@ -81,6 +83,6 @@ networkPolicy:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: gateway
-  # NetworkPolicy peers running the S3 store, on the port of r2.endpoint; empty allows
+  # NetworkPolicy peers running the S3 store, on the port of r2.endpoint (443 without one); empty allows
   # any destination, as R2 needs
   r2: []

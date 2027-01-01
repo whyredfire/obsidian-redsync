@@ -1,12 +1,12 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "red-sync.fullname" . }}
+  name: {{ include "redsync.fullname" . }}
   labels:
-    {{- include "red-sync.labels" . | nindent 4 }}
+    {{- include "redsync.labels" . | nindent 4 }}
 spec:
   selector:
-    {{- include "red-sync.selectorLabels" . | nindent 4 }}
+    {{- include "redsync.selectorLabels" . | nindent 4 }}
   ports:
     - name: http
       port: 8080

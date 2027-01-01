@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-slim
     env:
       # What every release has to set
-      VALUES: r2.endpoint=https://account.r2.cloudflarestorage.com,r2.existingSecret=red-sync-r2
+      VALUES: r2.existingSecret=redsync-r2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
@@ -31,3 +31,4 @@ jobs:
       - run: helm lint --strict chart --set "$VALUES,httpRoute.enabled=true,networkPolicy.enabled=true"
       # Linting only warns about missing required values, so rendering checks them
       - run: helm template chart --set "$VALUES" > /dev/null
+      - run: helm template chart --set r2.endpoint=https://account.r2.cloudflarestorage.com,r2.accessKeyId=id,r2.secretAccessKey=key > /dev/null

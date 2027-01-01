@@ -2,9 +2,9 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "red-sync.pvcName" . }}
+  name: {{ include "redsync.pvcName" . }}
   labels:
-    {{- include "red-sync.labels" . | nindent 4 }}
+    {{- include "redsync.labels" . | nindent 4 }}
   annotations:
     # The cache and database survive uninstalling; R2 holds everything, but restoring takes time
     helm.sh/resource-policy: keep

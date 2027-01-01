@@ -1,6 +1,6 @@
 apiVersion: v2
-name: red-sync
+name: redsync
 description: Red Sync server, which synchronises Obsidian vaults, with Litestream backing up its database to R2
 type: application
-version: 0.1.3
+version: 0.2.0
 appVersion: "0.3.0"

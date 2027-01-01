@@ -1,11 +1,11 @@
-{{- define "red-sync.name" -}}
+{{- define "redsync.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Uses the release name alone when it already contains the chart name
 */}}
-{{- define "red-sync.fullname" -}}
+{{- define "redsync.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -18,37 +18,37 @@ Uses the release name alone when it already contains the chart name
 {{- end }}
 {{- end }}
 
-{{- define "red-sync.labels" -}}
+{{- define "redsync.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-{{ include "red-sync.selectorLabels" . }}
+{{ include "redsync.selectorLabels" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
-{{- define "red-sync.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "red-sync.name" . }}
+{{- define "redsync.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "redsync.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
 Image reference from {repository, tag}, defaulting the tag to the app version
 */}}
-{{- define "red-sync.image" -}}
+{{- define "redsync.image" -}}
 {{- printf "%s:%s" .image.repository (.image.tag | default .context.Chart.AppVersion) }}
 {{- end }}
 
-{{- define "red-sync.r2SecretName" -}}
-{{- .Values.r2.existingSecret | default (printf "%s-r2" (include "red-sync.fullname" .)) }}
+{{- define "redsync.r2SecretName" -}}
+{{- .Values.r2.existingSecret | default (printf "%s-r2" (include "redsync.fullname" .)) }}
 {{- end }}
 
-{{- define "red-sync.pvcName" -}}
-{{- .Values.persistence.existingClaim | default (include "red-sync.fullname" .) }}
+{{- define "redsync.pvcName" -}}
+{{- .Values.persistence.existingClaim | default (include "redsync.fullname" .) }}
 {{- end }}
 
 {{/*
 The image has no user of its own, so the chart picks one; fsGroup makes the volume writable for it
 */}}
-{{- define "red-sync.podSecurityContext" -}}
+{{- define "redsync.podSecurityContext" -}}
 runAsNonRoot: true
 runAsUser: 65532
 runAsGroup: 65532
@@ -57,7 +57,7 @@ seccompProfile:
   type: RuntimeDefault
 {{- end }}
 
-{{- define "red-sync.securityContext" -}}
+{{- define "redsync.securityContext" -}}
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
 capabilities:
@@ -68,17 +68,17 @@ capabilities:
 {{/*
 Settings shared by the server, Litestream, and the restore: the R2 keys from the Secret, the rest from the ConfigMap
 */}}
-{{- define "red-sync.envFrom" -}}
+{{- define "redsync.envFrom" -}}
 - configMapRef:
-    name: {{ include "red-sync.fullname" . }}
+    name: {{ include "redsync.fullname" . }}
 - secretRef:
-    name: {{ include "red-sync.r2SecretName" . }}
+    name: {{ include "redsync.r2SecretName" . }}
 {{- end }}
 
 {{/*
 Egress rule for cluster DNS
 */}}
-{{- define "red-sync.dnsEgress" -}}
+{{- define "redsync.dnsEgress" -}}
 - to:
     - namespaceSelector:
         matchLabels:
@@ -94,9 +94,9 @@ Egress rule for cluster DNS
 {{- end }}
 
 {{/*
-Port of the R2 endpoint, 443 unless it names one
+Port of the R2 endpoint, 443 unless it names one or is plain HTTP
 */}}
-{{- define "red-sync.r2Port" -}}
+{{- define "redsync.r2Port" -}}
 {{- $url := urlParse .Values.r2.endpoint }}
-{{- regexFind "[0-9]+$" (regexFind ":[0-9]+$" $url.host) | default (ternary "443" "80" (eq $url.scheme "https")) }}
+{{- regexFind "[0-9]+$" (regexFind ":[0-9]+$" $url.host) | default (ternary "80" "443" (eq $url.scheme "http")) }}
 {{- end }}

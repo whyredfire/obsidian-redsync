@@ -1,11 +1,13 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "red-sync.fullname" . }}
+  name: {{ include "redsync.fullname" . }}
   labels:
-    {{- include "red-sync.labels" . | nindent 4 }}
+    {{- include "redsync.labels" . | nindent 4 }}
 data:
-  AWS_ENDPOINT: {{ required "Set r2.endpoint" .Values.r2.endpoint | quote }}
+  {{- if or .Values.r2.endpoint (not .Values.r2.existingSecret) }}
+  AWS_ENDPOINT: {{ required "Set r2.endpoint, or AWS_ENDPOINT in r2.existingSecret" .Values.r2.endpoint | quote }}
+  {{- end }}
   AWS_REGION: {{ .Values.r2.region | quote }}
   {{- if eq (urlParse .Values.r2.endpoint).scheme "http" }}
   # An in-cluster store without TLS, e.g. Garage
@@ -22,11 +24,12 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "red-sync.fullname" . }}-litestream
+  name: {{ include "redsync.fullname" . }}-litestream
   labels:
-    {{- include "red-sync.labels" . | nindent 4 }}
+    {{- include "redsync.labels" . | nindent 4 }}
 data:
-  # Like deploy/litestream.yml; the keys come from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+  # Like deploy/litestream.yml; Litestream fills in AWS_ENDPOINT, and reads the keys from
+  # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
   litestream.yml: |
     dbs:
       - path: /data/redsync.db
@@ -34,7 +37,7 @@ data:
           type: s3
           bucket: {{ .Values.r2.bucket }}
           path: litestream
-          endpoint: {{ .Values.r2.endpoint }}
+          endpoint: ${AWS_ENDPOINT}
           region: {{ .Values.r2.region }}
           force-path-style: true
           sync-interval: {{ .Values.litestream.syncInterval }}
